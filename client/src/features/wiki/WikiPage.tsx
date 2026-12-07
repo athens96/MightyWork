@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { attachmentsApi, membersApi, tasksApi, wikiApi } from "../../api";
 import { ApiError, saveBlob } from "../../api/http";
@@ -10,6 +10,19 @@ import { PropertiesBar, PropertiesEditor } from "./pageProps";
 import { WikiComments } from "./WikiComments";
 import { WikiHistoryDrawer } from "./WikiHistoryDrawer";
 import { WikiIndex } from "./WikiIndex";
+import type { WikiCrepeEditorHandle } from "./WikiCrepeEditor";
+
+const WikiCrepeEditor = lazy(() => import("./WikiCrepeEditor"));
+const WIKI_EDITOR_MODE_KEY = "mw:wiki-editor-mode";
+type WikiEditorMode = "wysiwyg" | "source";
+
+function loadWikiEditorMode(): WikiEditorMode {
+  try {
+    return localStorage.getItem(WIKI_EDITOR_MODE_KEY) === "source" ? "source" : "wysiwyg";
+  } catch {
+    return "wysiwyg";
+  }
+}
 import { useCurrentProject } from "../projects/ProjectLayout";
 import { EditorSuggestBar, useEditorSuggest } from "../../components/EditorSuggest";
 import { ChevronIcon, EditIcon, HistoryIcon, PaperclipIcon, PlusIcon, StarIcon, TrashIcon } from "../../components/icons";
@@ -59,7 +72,28 @@ export function WikiPage() {
   const imageInput = useRef<HTMLInputElement>(null);
   const attInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const crepeRef = useRef<WikiCrepeEditorHandle>(null);
+  const [editorMode, setEditorMode] = useState<WikiEditorMode>(loadWikiEditorMode);
+  const [editorSyncSeq, setEditorSyncSeq] = useState(0);
+  const [wikiLinkPickerOpen, setWikiLinkPickerOpen] = useState(false);
+  const [wikiLinkQuery, setWikiLinkQuery] = useState("");
   const [editorCursor, setEditorCursor] = useState(0);
+
+  const switchEditorMode = (next: WikiEditorMode) => {
+    if (editorMode === "wysiwyg" && next === "source") {
+      const latest = crepeRef.current?.getMarkdown();
+      if (latest !== null && latest !== undefined) {
+        setDraft((d) => (d.content === latest ? d : { ...d, content: latest }));
+      }
+    }
+    setEditorMode(next);
+    setWikiLinkPickerOpen(false);
+    try {
+      localStorage.setItem(WIKI_EDITOR_MODE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [importing, setImporting] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -438,8 +472,10 @@ export function WikiPage() {
   const save = async (force = false) => {
     if (!page) return;
     setConflict(null);
+    const latestContent = editorMode === "wysiwyg" ? (crepeRef.current?.getMarkdown() ?? draft.content) : draft.content;
+    const currentDraft = latestContent === draft.content ? draft : { ...draft, content: latestContent };
     try {
-      const payload = force ? draft : { ...draft, expected_updated_at: page.updated_at };
+      const payload = force ? currentDraft : { ...currentDraft, expected_updated_at: page.updated_at };
       const updated = await wikiApi.update(project.id, page.id, payload);
       if (draftKey) clearDraft(draftKey);
       setPendingDraft(null);
@@ -891,6 +927,7 @@ export function WikiPage() {
                     onClick={() => {
                       setPage(conflict);
                       setDraft(toDraft(conflict));
+                      setEditorSyncSeq((n) => n + 1);
                       setConflict(null);
                     }}
                   >
@@ -937,73 +974,188 @@ export function WikiPage() {
               members={members}
               parentCandidates={pages.filter((p) => !collectDescendantIds(pages, page.id).has(p.id))}
             />
-            <EditorSuggestBar
-              match={suggest.match}
-              items={suggest.items}
-              index={suggest.index}
-              value={draft.content}
-              onPick={(next, pos) => {
-                setDraft((d) => ({ ...d, content: next }));
-                setEditorCursor(pos);
-                requestAnimationFrame(() => editorRef.current?.setSelectionRange(pos, pos));
-              }}
-            />
-            <MarkdownToolbar
-              textareaRef={editorRef}
-              value={draft.content}
-              onChange={(content) => setDraft((d) => ({ ...d, content }))}
-            />
-            <div className="editor-split">
-              <textarea
-                ref={editorRef}
-                value={draft.content}
-                onChange={(e) => {
-                  setDraft({ ...draft, content: e.target.value });
-                  setEditorCursor(e.target.selectionStart ?? e.target.value.length);
-                }}
-                onSelect={(e) => setEditorCursor((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
-                onPaste={(e) => {
-                  const img = extractImageFile(e.clipboardData);
-                  if (img) {
-                    e.preventDefault();
-                    insertUploadedImage(project.id, img, draft.content, editorRef.current, (content) => setDraft((d) => ({ ...d, content })));
-                  }
-                }}
-                onDrop={(e) => {
-                  const img = extractImageFile(e.dataTransfer);
-                  if (img) {
-                    e.preventDefault();
-                    insertUploadedImage(project.id, img, draft.content, editorRef.current, (content) => setDraft((d) => ({ ...d, content })));
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (
-                    suggest.handleKeyDown(e, (next, pos) => {
-                      setDraft((d) => ({ ...d, content: next }));
-                      setEditorCursor(pos);
-                      requestAnimationFrame(() => editorRef.current?.setSelectionRange(pos, pos));
-                    })
-                  ) {
-                    return;
-                  }
-                  if ((e.metaKey || e.ctrlKey) && e.key === "s") {
-                    e.preventDefault();
-                    save();
-                  }
-                }}
-                placeholder="Markdown으로 작성하세요 ([[위키]] · @멘션 자동완성, 이미지 붙여넣기 지원)"
-                autoFocus
-              />
-              <div className="editor-preview">
-                <div className="editor-preview-label">미리보기</div>
-                {draft.content ? <Markdown links={resolver}>{draft.content}</Markdown> : <p className="muted">입력하면 여기에 렌더링됩니다.</p>}
+            <div className="wiki-editor-modebar">
+              <div className="segment" role="group" aria-label="위키 편집기 방식">
+                <button
+                  type="button"
+                  aria-pressed={editorMode === "wysiwyg"}
+                  onClick={() => switchEditorMode("wysiwyg")}
+                  title="Notion/Typora 스타일 WYSIWYG 에디터 (/ 슬래시 메뉴 지원)"
+                >
+                  WYSIWYG
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={editorMode === "source"}
+                  onClick={() => switchEditorMode("source")}
+                  title="원문 Markdown + 우측 분할 미리보기"
+                >
+                  원문 MD
+                </button>
               </div>
+              {editorMode === "wysiwyg" && (
+                <div className="wiki-crepe-quick">
+                  <div className="menu-anchor">
+                    <button
+                      type="button"
+                      className="md-tool-btn"
+                      onClick={() => {
+                        setWikiLinkPickerOpen((o) => !o);
+                        setWikiLinkQuery("");
+                      }}
+                      title="다른 위키 페이지 [[링크]] 삽입"
+                    >
+                      + [[위키링크]]
+                    </button>
+                    {wikiLinkPickerOpen && (
+                      <div className="popover wiki-link-popover">
+                        <input
+                          className="wiki-link-search"
+                          value={wikiLinkQuery}
+                          onChange={(e) => setWikiLinkQuery(e.target.value)}
+                          placeholder="문서 제목 검색…"
+                          autoFocus
+                        />
+                        <div className="wiki-link-list">
+                          {pages
+                            .filter((p) => p.id !== page.id && (!wikiLinkQuery.trim() || p.title.toLowerCase().includes(wikiLinkQuery.trim().toLowerCase())))
+                            .slice(0, 12)
+                            .map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                className="menu-item"
+                                onClick={() => {
+                                  crepeRef.current?.insertMarkdown(`[[${p.title}]]`, true);
+                                  setWikiLinkPickerOpen(false);
+                                }}
+                              >
+                                <span>{p.title}</span>
+                              </button>
+                            ))}
+                          {pages.filter((p) => p.id !== page.id && (!wikiLinkQuery.trim() || p.title.toLowerCase().includes(wikiLinkQuery.trim().toLowerCase()))).length === 0 && (
+                            <div className="muted" style={{ padding: "8px 10px", fontSize: 12 }}>
+                              일치하는 문서가 없습니다.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="md-tool-btn"
+                    title="콜아웃 블록 삽입 (> [!NOTE])"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => crepeRef.current?.insertMarkdown("> [!NOTE]\n> 내용을 입력하세요")}
+                  >
+                    + 콜아웃
+                  </button>
+                  <button
+                    type="button"
+                    className="md-tool-btn"
+                    title="접이식 토글 블록 삽입 (> [!TOGGLE] 제목)"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => crepeRef.current?.insertMarkdown("> [!TOGGLE] 제목\n> 접어둘 내용을 입력하세요")}
+                  >
+                    + 토글
+                  </button>
+                </div>
+              )}
             </div>
+            {editorMode === "wysiwyg" ? (
+              <Suspense fallback={<div className="wiki-crepe-loading muted">에디터 불러오는 중…</div>}>
+                <WikiCrepeEditor
+                  ref={crepeRef}
+                  projectId={project.id}
+                  pageId={page.id}
+                  value={draft.content}
+                  syncSeq={editorSyncSeq}
+                  canUpload={canCreate}
+                  onChange={(content) => setDraft((d) => ({ ...d, content }))}
+                  onSave={() => save()}
+                />
+              </Suspense>
+            ) : (
+              <>
+                <EditorSuggestBar
+                  match={suggest.match}
+                  items={suggest.items}
+                  index={suggest.index}
+                  value={draft.content}
+                  onPick={(next, pos) => {
+                    setDraft((d) => ({ ...d, content: next }));
+                    setEditorCursor(pos);
+                    requestAnimationFrame(() => editorRef.current?.setSelectionRange(pos, pos));
+                  }}
+                />
+                <MarkdownToolbar
+                  textareaRef={editorRef}
+                  value={draft.content}
+                  onChange={(content) => setDraft((d) => ({ ...d, content }))}
+                />
+                <div className="editor-split">
+                  <textarea
+                    ref={editorRef}
+                    value={draft.content}
+                    onChange={(e) => {
+                      setDraft({ ...draft, content: e.target.value });
+                      setEditorCursor(e.target.selectionStart ?? e.target.value.length);
+                    }}
+                    onSelect={(e) => setEditorCursor((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
+                    onPaste={(e) => {
+                      const img = extractImageFile(e.clipboardData);
+                      if (img) {
+                        e.preventDefault();
+                        insertUploadedImage(project.id, img, draft.content, editorRef.current, (content) => setDraft((d) => ({ ...d, content })));
+                      }
+                    }}
+                    onDrop={(e) => {
+                      const img = extractImageFile(e.dataTransfer);
+                      if (img) {
+                        e.preventDefault();
+                        insertUploadedImage(project.id, img, draft.content, editorRef.current, (content) => setDraft((d) => ({ ...d, content })));
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (
+                        suggest.handleKeyDown(e, (next, pos) => {
+                          setDraft((d) => ({ ...d, content: next }));
+                          setEditorCursor(pos);
+                          requestAnimationFrame(() => editorRef.current?.setSelectionRange(pos, pos));
+                        })
+                      ) {
+                        return;
+                      }
+                      if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+                        e.preventDefault();
+                        save();
+                      }
+                    }}
+                    placeholder="Markdown으로 작성하세요 ([[위키]] · @멘션 자동완성, 이미지 붙여넣기 지원)"
+                    autoFocus
+                  />
+                  <div className="editor-preview">
+                    <div className="editor-preview-label">미리보기</div>
+                    {draft.content ? <Markdown links={resolver}>{draft.content}</Markdown> : <p className="muted">입력하면 여기에 렌더링됩니다.</p>}
+                  </div>
+                </div>
+              </>
+            )}
             <div className="editor-foot">
               <p className="editor-hint">
-                <code>[[페이지 제목]]</code> <code>{project.key}-12</code> <code># 제목</code> <code>**굵게**</code> <code>- [ ] 체크</code>{" "}
-                <code>| 표 |</code> <code>```언어</code> <code>[링크](url)</code> <code>&gt; 인용</code> · 저장{" "}
-                <code>⌘S</code>
+                {editorMode === "wysiwyg" ? (
+                  <>
+                    빈 줄에서 <code>/</code> 슬래시 메뉴 · 텍스트 드래그 서식 · <code>[[페이지 제목]]</code>{" "}
+                    <code>{project.key}-12</code> · 이미지 붙여넣기 · 저장 <code>⌘S</code>
+                  </>
+                ) : (
+                  <>
+                    <code>[[페이지 제목]]</code> <code>{project.key}-12</code> <code># 제목</code> <code>**굵게**</code>{" "}
+                    <code>- [ ] 체크</code> <code>| 표 |</code> <code>```언어</code> <code>[링크](url)</code>{" "}
+                    <code>&gt; 인용</code> · 저장 <code>⌘S</code>
+                  </>
+                )}
               </p>
               {canCreate && (
                 <>
@@ -1015,10 +1167,21 @@ export function WikiPage() {
                     type="file"
                     hidden
                     accept="image/png,image/jpeg,image/gif,image/webp"
-                    onChange={(e) => {
+                    onChange={async (e) => {
                       const img = e.target.files?.[0];
-                      if (img) insertUploadedImage(project.id, img, draft.content, editorRef.current, (content) => setDraft((d) => ({ ...d, content })));
                       e.target.value = "";
+                      if (!img) return;
+                      if (editorMode === "wysiwyg") {
+                        try {
+                          const att = await attachmentsApi.upload(project.id, img, { wiki_page_id: page.id });
+                          const alt = att.filename.replace(/[\[\]]/g, "");
+                          crepeRef.current?.insertMarkdown(`![${alt}](${att.url})`);
+                        } catch (err) {
+                          alert(err instanceof ApiError ? `이미지 업로드 실패: ${String(err.detail)}` : "이미지 업로드에 실패했습니다.");
+                        }
+                      } else {
+                        insertUploadedImage(project.id, img, draft.content, editorRef.current, (content) => setDraft((d) => ({ ...d, content })));
+                      }
                     }}
                   />
                 </>

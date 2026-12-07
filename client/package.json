@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@milkdown/crepe": "^7.24.0",
     "@react-oauth/google": "^0.13.5",
     "highlight.js": "^11.12.0",
     "react": "^19.3.1",

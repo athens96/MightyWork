@@ -2685,3 +2685,138 @@ body.mw-focus-mode .project-head {
 .reaction-pick-btn:hover {
   background: var(--subtle);
 }
+
+/* ==========================================================================
+   MW-42: Milkdown Crepe WYSIWYG 위키 에디터 (MightyWork 라이트/다크 테마 연동)
+   ========================================================================== */
+.wiki-editor-modebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wiki-crepe-quick {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.wiki-link-popover {
+  min-width: 240px;
+  max-width: 320px;
+  padding: 6px;
+}
+.wiki-link-search {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  margin-bottom: 4px;
+  border-radius: var(--r-search);
+  border: 1px solid var(--line);
+  background: var(--page);
+  color: var(--ink);
+  font-size: 12px;
+}
+.wiki-link-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wiki-crepe-loading {
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r-block);
+  background: var(--card);
+  font-size: 13px;
+}
+.wiki-crepe-host {
+  border: 1px solid var(--line);
+  border-radius: var(--r-block);
+  background: var(--card);
+  min-height: 440px;
+  position: relative;
+}
+.wiki-crepe-host:focus-within {
+  border-color: var(--accent);
+}
+.wiki-crepe-host .milkdown {
+  --crepe-color-background: var(--card);
+  --crepe-color-on-background: var(--ink);
+  --crepe-color-surface: var(--card);
+  --crepe-color-surface-low: var(--card-raised);
+  --crepe-color-on-surface: var(--ink);
+  --crepe-color-on-surface-variant: var(--ink2);
+  --crepe-color-outline: var(--line-strong);
+  --crepe-color-primary: var(--accent);
+  --crepe-color-secondary: var(--track);
+  --crepe-color-on-secondary: var(--ink);
+  --crepe-color-inverse: var(--ink);
+  --crepe-color-on-inverse: var(--card);
+  --crepe-color-inline-code: var(--accent);
+  --crepe-color-error: var(--err);
+  --crepe-color-hover: color-mix(in srgb, var(--ink) 7%, transparent);
+  --crepe-color-selected: var(--accent-soft);
+  --crepe-color-inline-area: var(--card-raised);
+  --crepe-base-font-size: 14.5px;
+  --crepe-font-title: var(--font-heading);
+  --crepe-font-default: var(--font-body);
+  --crepe-font-code: var(--font-mono);
+  --crepe-shadow-1: 0 4px 16px rgb(var(--shadow-color) / 0.14);
+  --crepe-shadow-2: 0 10px 30px rgb(var(--shadow-color) / 0.22);
+  border-radius: var(--r-block);
+}
+.wiki-crepe-host .milkdown .ProseMirror {
+  padding: 20px 26px 48px 50px;
+  min-height: 440px;
+  line-height: 1.72;
+}
+.wiki-crepe-host .milkdown .ProseMirror h1 {
+  font-size: 1.65em;
+  font-weight: 700;
+  margin-top: 20px;
+}
+.wiki-crepe-host .milkdown .ProseMirror h2 {
+  font-size: 1.35em;
+  font-weight: 700;
+  margin-top: 18px;
+}
+.wiki-crepe-host .milkdown .ProseMirror h3 {
+  font-size: 1.15em;
+  font-weight: 700;
+  margin-top: 14px;
+}
+.wiki-crepe-host .milkdown .ProseMirror h4,
+.wiki-crepe-host .milkdown .ProseMirror h5 {
+  font-size: 1.05em;
+  font-weight: 700;
+  margin-top: 12px;
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote {
+  padding-left: 16px;
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote::before {
+  background: var(--accent);
+  width: 3px;
+}
+.wiki-crepe-host .milkdown .milkdown-slash-menu,
+.wiki-crepe-host .milkdown .milkdown-toolbar,
+.wiki-crepe-host .milkdown .milkdown-link-edit,
+.wiki-crepe-host .milkdown .milkdown-link-preview {
+  z-index: 40;
+  border: 1px solid var(--line);
+}
+[data-theme="dark"] .wiki-crepe-host .milkdown {
+  --crepe-color-surface: var(--card-raised);
+  --crepe-color-surface-low: var(--page);
+}
+@media (max-width: 720px) {
+  .wiki-crepe-host .milkdown .ProseMirror {
+    padding: 16px 14px 36px 36px;
+  }
+}
