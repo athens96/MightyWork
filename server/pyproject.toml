@@ -1,6 +1,6 @@
 [project]
 name = "mightywork-server"
-version = "0.1.0"
+version = "0.6.0"
 description = "MightyWork API server: 일감(파이프라인) 관리 + 위키"
 requires-python = ">=3.11"
 dependencies = [

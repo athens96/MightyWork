@@ -83,7 +83,27 @@ if plock.exists():
         ldata["packages"][""]["version"] = ver
     plock.write_text(json.dumps(ldata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-# 5) README.md 상단 버전 표기
+# 5) server-rs/Cargo.toml & Cargo.lock
+cargo_toml = Path("server-rs/Cargo.toml")
+if cargo_toml.exists():
+    ctext = cargo_toml.read_text(encoding="utf-8")
+    cupd, cn = re.subn(r'(?m)^version\s*=\s*"[^"]+"', f'version = "{ver}"', ctext, count=1)
+    assert cn == 1, "server-rs/Cargo.toml version 필드를 찾지 못했습니다"
+    cargo_toml.write_text(cupd, encoding="utf-8")
+
+cargo_lock = Path("server-rs/Cargo.lock")
+if cargo_lock.exists():
+    cltext = cargo_lock.read_text(encoding="utf-8")
+    clupd, cln = re.subn(
+        r'(name = "mightywork-server"\nversion = ")[^"]+(")',
+        rf'\g<1>{ver}\g<2>',
+        cltext,
+        count=1,
+    )
+    if cln == 1:
+        cargo_lock.write_text(clupd, encoding="utf-8")
+
+# 6) README.md 상단 버전 표기
 readme = Path("README.md")
 if readme.exists():
     rtxt = readme.read_text(encoding="utf-8")
@@ -95,6 +115,6 @@ PY
 echo "버전 변경 완료: $CURRENT -> $NEXT"
 echo "다음 단계:"
 echo "  1. CHANGELOG.md 업데이트"
-echo "  2. git add VERSION CHANGELOG.md server/pyproject.toml server/uv.lock client/package.json client/package-lock.json"
+echo "  2. git add VERSION CHANGELOG.md README.md server/pyproject.toml server/uv.lock server-rs/Cargo.toml server-rs/Cargo.lock client/package.json client/package-lock.json"
 echo "  3. git commit -m \"chore: release v$NEXT\" && git tag -a \"v$NEXT\" -m \"Release v$NEXT\""
 echo "  4. git push origin main --tags"
