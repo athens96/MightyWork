@@ -853,3 +853,147 @@ async fn wiki_inline_comments_verify_templates_and_project_insights() {
     assert!(ins["weekly_throughput"].as_array().unwrap().len() >= 4);
     assert_eq!(ins["workload"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn wiki_share_and_vault_import() {
+    let app = TestApp::new();
+    let (tok, pid) = app.setup().await;
+
+    // 1. Create page & configure public share link
+    let (st, page) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/wiki/pages"),
+            Some(&tok),
+            Some(json!({
+                "title": "공유 테스트 문서",
+                "content": "# 요약\n\n외부 공개 본문입니다.",
+                "tags": ["public"]
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let page_id = page["id"].as_str().unwrap();
+
+    // Initially disabled
+    let (st, cfg) = app
+        .req(Method::GET, &format!("/api/projects/{pid}/wiki/pages/{page_id}/share"), Some(&tok), None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cfg["enabled"], false);
+
+    // Enable with 30 days expiry
+    let (st, enabled) = app
+        .req(
+            Method::PUT,
+            &format!("/api/projects/{pid}/wiki/pages/{page_id}/share"),
+            Some(&tok),
+            Some(json!({ "enabled": true, "expires_days": 30 })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(enabled["enabled"], true);
+    let share_token = enabled["token"].as_str().unwrap().to_string();
+    assert!(!share_token.is_empty());
+    assert!(enabled["expires_at"].is_string());
+
+    // Public fetch WITHOUT auth token succeeds
+    let (st, pub_doc) = app
+        .req(Method::GET, &format!("/api/public/wiki/{share_token}"), None, None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(pub_doc["title"], "공유 테스트 문서");
+    assert!(pub_doc["content"].as_str().unwrap().contains("외부 공개 본문입니다."));
+
+    // Rotate token -> old token returns 404, new token returns 200
+    let (st, rotated) = app
+        .req(
+            Method::PUT,
+            &format!("/api/projects/{pid}/wiki/pages/{page_id}/share"),
+            Some(&tok),
+            Some(json!({ "enabled": true, "rotate_token": true })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let new_token = rotated["token"].as_str().unwrap().to_string();
+    assert_ne!(new_token, share_token);
+
+    let (st, _) = app
+        .req(Method::GET, &format!("/api/public/wiki/{share_token}"), None, None)
+        .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let (st, pub_doc2) = app
+        .req(Method::GET, &format!("/api/public/wiki/{new_token}"), None, None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(pub_doc2["title"], "공유 테스트 문서");
+
+    // Disable -> returns 404
+    let (st, _) = app
+        .req(
+            Method::PUT,
+            &format!("/api/projects/{pid}/wiki/pages/{page_id}/share"),
+            Some(&tok),
+            Some(json!({ "enabled": false })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = app
+        .req(Method::GET, &format!("/api/public/wiki/{new_token}"), None, None)
+        .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // 2. Obsidian Vault ZIP import (with common root wrapper, nested folder, YAML frontmatter)
+    let mut zip_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut zip_buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.start_file("MyVault/README.md", opts).unwrap();
+        std::io::Write::write_all(&mut zw, b"---\ntitle: \"\xeb\xb3\xbc\xed\x8a\xb8 \xed\x99\x88\"\ntags: [\"vault\"]\n---\n\n# Home\n\nWelcome!\n").unwrap();
+        zw.start_file("MyVault/Guides/Deploy.md", opts).unwrap();
+        std::io::Write::write_all(&mut zw, b"---\ntags: [\"ops\"]\n---\n\n## Steps\n\nRun deploy.\n").unwrap();
+        zw.start_file("MyVault/.obsidian/config.json", opts).unwrap();
+        std::io::Write::write_all(&mut zw, b"{}").unwrap();
+        zw.finish().unwrap();
+    }
+    let boundary = "----mwvaultboundary";
+    let mut mp = Vec::new();
+    mp.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"vault.zip\"\r\nContent-Type: application/zip\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    mp.extend_from_slice(zip_buf.get_ref());
+    mp.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    let (st, _, res_bytes) = app
+        .raw_req(
+            Method::POST,
+            &format!("/api/projects/{pid}/wiki/import-vault"),
+            Some(&tok),
+            Some(&format!("multipart/form-data; boundary={boundary}")),
+            mp,
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let res: Value = serde_json::from_slice(&res_bytes).unwrap();
+    assert_eq!(res["created_count"], 3); // 2 markdown files + 1 folder hub
+    assert_eq!(res["pages"].as_array().unwrap().len(), 3);
+
+    let (st, pages) = app
+        .req(Method::GET, &format!("/api/projects/{pid}/wiki/pages"), Some(&tok), None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let titles: Vec<&str> = pages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["title"].as_str())
+        .collect();
+    assert!(titles.contains(&"볼트 홈"));
+    assert!(titles.contains(&"Guides"));
+    assert!(titles.contains(&"Deploy"));
+}

@@ -11,9 +11,10 @@ use crate::db::Database;
 use crate::error::{ApiError, ApiResult};
 use crate::models::{
     clean_string_list, new_id, toggle_reaction_map, utcnow, PageStatus, PageType, Permission,
-    Project, ReactionToggle, WikiComment, WikiCommentCreate, WikiCommentUpdate, WikiPage,
-    WikiPageCreate, WikiPageSummary, WikiPageUpdate, WikiRevisionDetail, WikiRevisionSummary,
-    WikiTemplate, WikiTemplateCreate, WikiTemplateUpdate, WikiVerifyRequest, ALLOWED_REACTIONS,
+    Project, PublicWikiPage, ReactionToggle, WikiComment, WikiCommentCreate, WikiCommentUpdate,
+    WikiPage, WikiPageCreate, WikiPageSummary, WikiPageUpdate, WikiRevisionDetail,
+    WikiRevisionSummary, WikiShareConfig, WikiShareLink, WikiShareUpdate, WikiTemplate,
+    WikiTemplateCreate, WikiTemplateUpdate, WikiVerifyRequest, ALLOWED_REACTIONS,
 };
 use crate::routes::deps::{require_perm, require_project_access, AuthUser};
 use crate::services::access::is_member_user;
@@ -68,6 +69,11 @@ pub fn router() -> Router<AppState> {
             "/projects/{project_id}/wiki/templates/{template_id}",
             patch(update_wiki_template).delete(delete_wiki_template),
         )
+        .route(
+            "/projects/{project_id}/wiki/pages/{page_id}/share",
+            get(get_wiki_share).put(save_wiki_share),
+        )
+        .route("/public/wiki/{token}", get(get_public_wiki))
 }
 
 pub fn get_active_page(db: &Database, project_id: &str, page_id: &str) -> ApiResult<WikiPage> {
@@ -859,4 +865,159 @@ async fn delete_wiki_template(
     }
     state.db.wiki_templates.delete(&template_id)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------- MW-49: 위키 외부 읽기 전용 공유 링크
+
+fn build_share_url(app_url: &str, token: &str) -> String {
+    let base = app_url.trim_end_matches('/');
+    format!("{base}/share/wiki/{token}")
+}
+
+fn find_share_for_page(db: &Database, project_id: &str, page_id: &str) -> ApiResult<Option<WikiShareLink>> {
+    Ok(db
+        .wiki_shares
+        .list_by_project(project_id)?
+        .into_iter()
+        .find(|s| s.page_id == page_id))
+}
+
+async fn get_wiki_share(
+    State(state): State<AppState>,
+    Path((project_id, page_id)): Path<(String, String)>,
+    AuthUser(user): AuthUser,
+) -> ApiResult<Json<WikiShareConfig>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    let page = get_active_page(&state.db, &access.project.id, &page_id)?;
+    if let Some(share) = find_share_for_page(&state.db, &access.project.id, &page.id)? {
+        let share_url = build_share_url(&state.settings.app_url, &share.token);
+        return Ok(Json(WikiShareConfig {
+            enabled: share.enabled,
+            token: share.token,
+            share_url,
+            expires_at: share.expires_at,
+        }));
+    }
+    Ok(Json(WikiShareConfig {
+        enabled: false,
+        token: String::new(),
+        share_url: String::new(),
+        expires_at: None,
+    }))
+}
+
+async fn save_wiki_share(
+    State(state): State<AppState>,
+    Path((project_id, page_id)): Path<(String, String)>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<WikiShareUpdate>,
+) -> ApiResult<Json<WikiShareConfig>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    require_perm(&access, Permission::Edit)?;
+    let page = get_active_page(&state.db, &access.project.id, &page_id)?;
+    let now = utcnow();
+
+    let compute_expiry = |days_opt: Option<i64>| -> Option<chrono::DateTime<chrono::Utc>> {
+        days_opt
+            .filter(|&d| d > 0)
+            .map(|d| now + chrono::Duration::days(d.clamp(1, 365)))
+    };
+
+    let saved = if let Some(mut existing) = find_share_for_page(&state.db, &access.project.id, &page.id)? {
+        existing.enabled = body.enabled;
+        if body.rotate_token || existing.token.is_empty() {
+            existing.token = format!("{}{}", new_id(), &new_id()[..8]);
+        }
+        if let Some(exp_opt) = body.expires_days {
+            existing.expires_at = compute_expiry(exp_opt);
+        }
+        existing.updated_at = now;
+        state.db.wiki_shares.update(&existing)?;
+        existing
+    } else {
+        let token = format!("{}{}", new_id(), &new_id()[..8]);
+        let expires_at = body.expires_days.and_then(compute_expiry);
+        let share = WikiShareLink {
+            id: new_id(),
+            created_at: now,
+            updated_at: now,
+            project_id: access.project.id.clone(),
+            page_id: page.id.clone(),
+            token,
+            enabled: body.enabled,
+            expires_at,
+            created_by: user.id.clone(),
+        };
+        state.db.wiki_shares.create(&share)?;
+        share
+    };
+
+    let mut details = HashMap::new();
+    details.insert("enabled".into(), json!(saved.enabled));
+    details.insert("rotated".into(), json!(body.rotate_token));
+    record_audit(
+        &state.db,
+        &access.project.id,
+        &user.id,
+        if saved.enabled { "wiki.share_enabled" } else { "wiki.share_disabled" },
+        "wiki",
+        &page.id,
+        format!(
+            "위키 '{}' 외부 읽기 공유 {}",
+            page.title,
+            if saved.enabled { "활성화" } else { "해제" }
+        ),
+        details,
+    );
+
+    let share_url = build_share_url(&state.settings.app_url, &saved.token);
+    Ok(Json(WikiShareConfig {
+        enabled: saved.enabled,
+        token: saved.token,
+        share_url,
+        expires_at: saved.expires_at,
+    }))
+}
+
+async fn get_public_wiki(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> ApiResult<Json<PublicWikiPage>> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::not_found("Shared page not found"));
+    }
+    let share = state
+        .db
+        .wiki_shares
+        .list()?
+        .into_iter()
+        .find(|s| s.token == trimmed && s.enabled)
+        .ok_or_else(|| ApiError::not_found("Shared page not found"))?;
+
+    if let Some(exp) = share.expires_at {
+        if utcnow() > exp {
+            return Err(ApiError::not_found("Shared link has expired"));
+        }
+    }
+
+    let page = get_active_page(&state.db, &share.project_id, &share.page_id)?;
+    let project = state
+        .db
+        .projects
+        .get(&share.project_id)?
+        .ok_or_else(|| ApiError::not_found("Shared page not found"))?;
+
+    Ok(Json(PublicWikiPage {
+        project_name: project.name,
+        title: page.title,
+        content: page.content,
+        page_type: page.page_type,
+        status: page.status,
+        tags: page.tags,
+        updated_at: page.updated_at,
+        verified_at: page.verified_at,
+        verify_valid_days: page.verify_valid_days,
+        expires_at: share.expires_at,
+    }))
 }

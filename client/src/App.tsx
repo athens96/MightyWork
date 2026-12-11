@@ -21,6 +21,12 @@ import { CyclesPage } from "./features/planning/CyclesPage";
 // 위키·지식 베이스(마크다운 렌더러 + 그래프)는 진입 시에만 로드
 const WikiPage = lazy(() => import("./features/wiki/WikiPage").then((m) => ({ default: m.WikiPage })));
 const KnowledgePage = lazy(() => import("./features/knowledge/KnowledgePage").then((m) => ({ default: m.KnowledgePage })));
+const PublicWikiPage = lazy(() => import("./pages/PublicWikiPage").then((m) => ({ default: m.PublicWikiPage })));
+const publicWikiElement = (
+  <Suspense fallback={<p className="muted" style={{ padding: 24 }}>불러오는 중…</p>}>
+    <PublicWikiPage />
+  </Suspense>
+);
 const wikiElement = (
   <Suspense fallback={<p className="muted">불러오는 중…</p>}>
     <WikiPage />
@@ -37,6 +43,7 @@ export default function App() {
     <>
       <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/share/wiki/:token" element={publicWikiElement} />
       <Route element={<RequireAuth />}>
         {/* OAuth 동의 화면 — 사이드바 없이 단독 (로그인 필요) */}
         <Route path="/oauth/consent" element={<ConsentPage />} />

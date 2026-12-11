@@ -3891,3 +3891,165 @@ mark.wiki-inline-hl.is-active {
     justify-content: flex-start;
   }
 }
+
+/* ---------------------------------------------------------------- MW-49: 트랜스클루전 · 외부 공유 · A↔B 단어 Diff */
+.wiki-embed-card {
+  margin: 14px 0;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface2) 72%, var(--surface));
+  overflow: hidden;
+}
+.wiki-embed-card.is-missing,
+.wiki-embed-card.is-notice {
+  border-left-color: var(--stop);
+}
+.wiki-embed-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--surface2);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.wiki-embed-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.wiki-embed-title {
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+}
+.wiki-embed-title:hover {
+  text-decoration: underline;
+  color: var(--accent);
+}
+.wiki-embed-body {
+  padding: 10px 14px;
+  font-size: 13.5px;
+}
+.wiki-embed-body > .markdown > :first-child {
+  margin-top: 0;
+}
+.wiki-embed-body > .markdown > :last-child {
+  margin-bottom: 0;
+}
+.wikilink-anchor {
+  text-decoration-style: dotted;
+}
+.wiki-share-menu {
+  right: 0;
+  width: 300px;
+  padding: 8px;
+}
+.wiki-share-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px 2px;
+}
+.wiki-share-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.wiki-share-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wiki-share-row select {
+  padding: 3px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+}
+.wiki-share-url {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 5px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--surface2);
+  color: var(--ink);
+}
+.wiki-share-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.public-wiki-shell {
+  min-height: 100vh;
+  background: var(--bg);
+  padding: 28px 16px 64px;
+  display: flex;
+  justify-content: center;
+}
+.public-wiki-doc {
+  width: min(860px, 100%);
+  padding: 28px 32px;
+  height: fit-content;
+}
+.public-wiki-head {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+}
+.public-wiki-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.public-wiki-error {
+  width: min(460px, 100%);
+  padding: 28px;
+  text-align: center;
+  height: fit-content;
+  margin-top: 12vh;
+}
+.diff-compare-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+.diff-compare-select {
+  padding: 3px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  max-width: 280px;
+}
+.diff-word-del {
+  background: color-mix(in srgb, var(--err) 30%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+.diff-word-add {
+  background: color-mix(in srgb, var(--done) 32%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}

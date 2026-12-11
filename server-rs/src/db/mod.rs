@@ -11,7 +11,7 @@ use crate::models::{
     KnowledgeEntity, KnowledgeRelation, Milestone, Notification, OAuthClient, OAuthGrant, Project,
     ProjectIntake, ProjectMember, ProjectPipeline, ProjectWebhook, RefreshToken, SavedView, Task,
     TaskActivity, TaskLink, TaskTemplate, User, WebhookDelivery, WikiComment, WikiPage,
-    WikiRevision, WikiTemplate,
+    WikiRevision, WikiShareLink, WikiTemplate,
 };
 
 pub const PROJECT_SCOPED_TABLES: &[&str] = &[
@@ -29,6 +29,7 @@ pub const PROJECT_SCOPED_TABLES: &[&str] = &[
     "wiki_revisions",
     "wiki_comments",
     "wiki_templates",
+    "wiki_shares",
     "attachments",
     "notifications",
     "audit_logs",
@@ -62,6 +63,7 @@ pub struct Database {
     pub wiki_revisions: SqliteRepo<WikiRevision>,
     pub wiki_comments: SqliteRepo<WikiComment>,
     pub wiki_templates: SqliteRepo<WikiTemplate>,
+    pub wiki_shares: SqliteRepo<WikiShareLink>,
     pub attachments: SqliteRepo<Attachment>,
     pub notifications: SqliteRepo<Notification>,
     pub audit_logs: SqliteRepo<AuditLog>,
@@ -100,6 +102,7 @@ impl Database {
             wiki_revisions: SqliteRepo::new(engine.clone(), "wiki_revisions")?,
             wiki_comments: SqliteRepo::new(engine.clone(), "wiki_comments")?,
             wiki_templates: SqliteRepo::new(engine.clone(), "wiki_templates")?,
+            wiki_shares: SqliteRepo::new(engine.clone(), "wiki_shares")?,
             attachments: SqliteRepo::new(engine.clone(), "attachments")?,
             notifications: SqliteRepo::new(engine.clone(), "notifications")?,
             audit_logs: SqliteRepo::new(engine.clone(), "audit_logs")?,

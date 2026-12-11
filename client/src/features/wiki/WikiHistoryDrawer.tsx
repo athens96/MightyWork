@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { wikiApi } from "../../api";
 import { CloseIcon } from "../../components/icons";
 import { timeAgo } from "../../lib/time";
+import { annotateWordDiff, computeLineDiff } from "../../lib/wordDiff";
 import type { User, WikiPage, WikiRevisionDetail, WikiRevisionSummary } from "../../types";
 
 interface Props {
@@ -13,14 +14,18 @@ interface Props {
   onClose: () => void;
 }
 
-/** 위키 버전 히스토리 패널 — 버전 목록, 현재 문서 대비 줄 Diff, 원클릭 복원 */
+/** 위키 버전 히스토리 패널 — 버전 목록, 임의 버전 A↔B 단어 단위 Diff, 원클릭 복원 */
 export function WikiHistoryDrawer({ projectId, pageId, users, canEdit, onRestored, onClose }: Props) {
   const [revisions, setRevisions] = useState<WikiRevisionSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [compareToId, setCompareToId] = useState<string>("current");
   const [detail, setDetail] = useState<WikiRevisionDetail | null>(null);
+  const [compareDetail, setCompareDetail] = useState<WikiRevisionDetail | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    setCompareToId("current");
+    setCompareDetail(null);
     wikiApi.revisions(projectId, pageId).then((list) => {
       setRevisions(list);
       if (list.length > 0) setSelectedId(list[0].id);
@@ -32,10 +37,33 @@ export function WikiHistoryDrawer({ projectId, pageId, users, canEdit, onRestore
     wikiApi.revision(projectId, pageId, selectedId).then(setDetail);
   }, [projectId, pageId, selectedId]);
 
+  useEffect(() => {
+    if (compareToId === "current" || !compareToId) {
+      setCompareDetail(null);
+      return;
+    }
+    let active = true;
+    wikiApi.revision(projectId, pageId, compareToId).then((d) => {
+      if (active) setCompareDetail(d);
+    });
+    return () => {
+      active = false;
+    };
+  }, [projectId, pageId, compareToId]);
+
   const userName = (id: string) => {
     const u = users.find((x) => x.id === id);
     return u?.name || u?.email || "알 수 없음";
   };
+
+  const diffLines = useMemo(() => {
+    if (!detail) return [];
+    if (compareToId === "current") {
+      return annotateWordDiff(detail.diff_to_current);
+    }
+    if (!compareDetail) return [];
+    return annotateWordDiff(computeLineDiff(detail.content, compareDetail.content));
+  }, [detail, compareToId, compareDetail]);
 
   const restore = async () => {
     if (!detail || !confirm(`v${detail.version} ("${detail.title}") 버전으로 복원할까요?\n현재 내용은 히스토리에 남습니다.`)) return;
@@ -111,15 +139,49 @@ export function WikiHistoryDrawer({ projectId, pageId, users, canEdit, onRestore
                     </button>
                   )}
                 </div>
-                <div className="diff-label">현재 버전과의 차이 (- 선택한 버전 / + 현재 버전)</div>
+                <div className="diff-compare-bar">
+                  <span className="diff-label" style={{ margin: 0 }}>
+                    비교 대상 (- v{detail.version} / +{" "}
+                    {compareToId === "current" ? "현재 버전" : compareDetail ? `v${compareDetail.version}` : "…"})
+                  </span>
+                  <select
+                    className="diff-compare-select"
+                    aria-label="비교 기준 버전 선택"
+                    value={compareToId}
+                    onChange={(e) => setCompareToId(e.target.value)}
+                  >
+                    <option value="current">현재 버전과 비교</option>
+                    {revisions
+                      .filter((r) => r.id !== detail.id)
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          v{r.version} · {r.title} ({timeAgo(r.created_at)})
+                        </option>
+                      ))}
+                  </select>
+                </div>
                 <pre className="diff-view">
-                  {detail.diff_to_current.length === 0 ? (
+                  {compareToId !== "current" && !compareDetail ? (
+                    <span className="muted">비교 버전을 불러오는 중…</span>
+                  ) : diffLines.length === 0 ? (
                     <span className="muted">(내용 없음)</span>
                   ) : (
-                    detail.diff_to_current.map((line, i) => (
+                    diffLines.map((line, i) => (
                       <div key={i} className={`diff-line diff-${line.kind}`}>
                         <span className="diff-sign">{line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}</span>
-                        <span>{line.text || " "}</span>
+                        <span>
+                          {line.words
+                            ? line.words.map((tok, j) =>
+                                tok.kind !== "equal" ? (
+                                  <mark key={j} className={tok.kind === "del" ? "diff-word-del" : "diff-word-add"}>
+                                    {tok.text}
+                                  </mark>
+                                ) : (
+                                  <span key={j}>{tok.text}</span>
+                                ),
+                              )
+                            : line.text || " "}
+                        </span>
                       </div>
                     ))
                   )}

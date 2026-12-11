@@ -50,4 +50,24 @@ describe("wikilinks", () => {
     expect(tree.children[0].children).toEqual([{ type: "text", value: "[[개발 가이드]] MW-12" }]);
     expect(tree.children[1]).toEqual({ type: "inlineCode", value: "[[개발 가이드]] MW-12" });
   });
+
+  it("resolves heading anchor links and leaves ![[transclusion]] untouched", () => {
+    const tree = runPlugin([
+      {
+        type: "paragraph",
+        children: [
+          { type: "text", value: "[[개발 가이드#배포 절차]], [[개발 가이드#배포 절차|배포]], [[#요약]], ![[개발 가이드#배포 절차]]" },
+        ],
+      },
+    ]);
+    const nodes = tree.children[0].children;
+    const links = nodes.filter((n: any) => n.type === "link");
+    expect(links.map((l: any) => [l.url, l.children[0].value, l.data.hProperties.className])).toEqual([
+      ["/projects/p1/wiki/pg-1#h-배포-절차", "개발 가이드 › 배포 절차", "wikilink wikilink-anchor"],
+      ["/projects/p1/wiki/pg-1#h-배포-절차", "배포", "wikilink wikilink-anchor"],
+      ["#h-요약", "#요약", "wikilink wikilink-anchor"],
+    ]);
+    const plain = nodes.filter((n: any) => n.type === "text").map((n: any) => n.value).join("");
+    expect(plain).toContain("![[개발 가이드#배포 절차]]");
+  });
 });

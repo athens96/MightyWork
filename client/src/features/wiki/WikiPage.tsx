@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { attachmentsApi, membersApi, tasksApi, wikiApi } from "../../api";
 import { ApiError, saveBlob } from "../../api/http";
 import { useAuth } from "../../auth/AuthContext";
-import type { Attachment, CustomWikiTemplate, CustomWikiTemplateCreate, LocalGraph, PageLinks, Task, UnlinkedMention, User, WikiComment, WikiPage as WikiPageType, WikiPageSummary } from "../../types";
+import type { Attachment, CustomWikiTemplate, CustomWikiTemplateCreate, LocalGraph, PageLinks, Task, UnlinkedMention, User, WikiComment, WikiPage as WikiPageType, WikiPageSummary, WikiShareConfig } from "../../types";
 import { LocalGraphView } from "./LocalGraphView";
 import { ExportMenu } from "./ExportMenu";
 import { PropertiesBar, PropertiesEditor } from "./pageProps";
@@ -108,6 +108,11 @@ export function WikiPage() {
   const [tplModalDraft, setTplModalDraft] = useState<CustomWikiTemplateCreate | null>(null);
   const [verifyMenuOpen, setVerifyMenuOpen] = useState(false);
   const [verifyBusy, setVerifyBusy] = useState(false);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [shareConfig, setShareConfig] = useState<WikiShareConfig | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [shareExpiryDays, setShareExpiryDays] = useState<number>(0);
   const [inlineComposer, setInlineComposer] = useState<{ quote: string; top: number; left: number; body: string } | null>(null);
   const [inlineBusy, setInlineBusy] = useState(false);
   const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null);
@@ -138,14 +143,21 @@ export function WikiPage() {
     });
   }, [page?.id, page?.title, project.id, project.key, basePath]);
 
-  // HWP·HWPX·DOCX·PDF·Markdown 파일 → 새 위키 페이지
+  // HWP·HWPX·DOCX·PDF·Markdown 단일 파일 또는 Obsidian Vault ZIP 일괄 가져오기
   const importFile = async (file: File | undefined) => {
     if (!file) return;
     setImporting(true);
     try {
-      const created = await wikiApi.import(project.id, file);
-      await reloadTree();
-      navigate(`${basePath}/${created.id}`);
+      if (file.name.toLowerCase().endsWith(".zip")) {
+        const res = await wikiApi.importVault(project.id, file);
+        await reloadTree();
+        alert(`Obsidian Vault 가져오기 완료: 문서 ${res.created_count}개를 가져왔습니다.`);
+        if (res.pages[0]?.id) navigate(`${basePath}/${res.pages[0].id}`);
+      } else {
+        const created = await wikiApi.import(project.id, file);
+        await reloadTree();
+        navigate(`${basePath}/${created.id}`);
+      }
     } catch (e) {
       alert(e instanceof ApiError ? `가져오기 실패: ${String(e.detail)}` : "가져오기에 실패했습니다.");
     } finally {
@@ -174,6 +186,9 @@ export function WikiPage() {
     setSelectionPop(null);
     setInlineComposer(null);
     setVerifyMenuOpen(false);
+    setShareMenuOpen(false);
+    setShareConfig(null);
+    setShareCopied(false);
     setFocusedCommentId(null);
     setCreatedNotice(null);
     if (!pageId) return setPage(null);
@@ -231,6 +246,57 @@ export function WikiPage() {
     });
     await reloadTree();
     navigate(`${basePath}/${created.id}`, { state: { edit: true } });
+  };
+
+  // MW-49: [[문서#헤딩]] 섹션 앵커 이동 시 해당 헤딩으로 스크롤
+  useEffect(() => {
+    if (editing || !page || !location.hash) return;
+    const targetId = decodeURIComponent(location.hash.slice(1));
+    if (!targetId) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [editing, page?.id, location.hash]);
+
+  const toggleShareMenu = async () => {
+    if (!page) return;
+    if (shareMenuOpen) {
+      setShareMenuOpen(false);
+      return;
+    }
+    setShareMenuOpen(true);
+    setVerifyMenuOpen(false);
+    setShareBusy(true);
+    try {
+      const cfg = await wikiApi.getShare(project.id, page.id);
+      setShareConfig(cfg);
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const updateShare = async (opts: { enabled: boolean; expires_days?: number | null; rotate_token?: boolean }) => {
+    if (!page || shareBusy) return;
+    setShareBusy(true);
+    try {
+      const cfg = await wikiApi.saveShare(project.id, page.id, opts);
+      setShareConfig(cfg);
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const copyShareUrl = async () => {
+    if (!shareConfig?.share_path) return;
+    const fullUrl = `${window.location.origin}${shareConfig.share_path}`;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 1800);
+    } catch {
+      window.prompt("공유 링크를 복사하세요:", fullUrl);
+    }
   };
 
   const applyVerify = async (opts: { valid_days?: number; clear?: boolean }) => {
@@ -659,14 +725,19 @@ export function WikiPage() {
           </Link>
           {canCreate && (
             <>
-              <button className="btn btn-sm btn-ghost" onClick={() => fileInput.current?.click()} disabled={importing} title="HWP·HWPX·DOCX·PDF·Markdown 가져오기">
+              <button
+                className="btn btn-sm btn-ghost"
+                onClick={() => fileInput.current?.click()}
+                disabled={importing}
+                title="HWP·HWPX·DOCX·PDF·Markdown 또는 Obsidian Vault(.zip) 일괄 가져오기"
+              >
                 {importing ? "가져오는 중…" : "가져오기"}
               </button>
               <input
                 ref={fileInput}
                 type="file"
                 hidden
-                accept=".hwp,.hwpx,.docx,.pdf,.pptx,.xlsx,.md,.markdown,.txt"
+                accept=".hwp,.hwpx,.docx,.pdf,.pptx,.xlsx,.md,.markdown,.txt,.zip"
                 onChange={(e) => importFile(e.target.files?.[0])}
               />
               <div className="menu-anchor">
@@ -809,6 +880,96 @@ export function WikiPage() {
                 {focusMode ? "집중 해제" : "집중 보기"}
               </button>
               <ExportMenu projectId={project.id} pageId={page.id} hasChildren={pages.some((p) => p.parent_id === page.id)} />
+              {canEdit && (
+                <div className="menu-anchor">
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${shareConfig?.enabled ? "btn-accent" : "btn-ghost"}`}
+                    onClick={toggleShareMenu}
+                    title="로그인 없이 열람 가능한 읽기 전용 공유 링크"
+                  >
+                    {shareConfig?.enabled ? "공유 중" : "공유"}
+                  </button>
+                  {shareMenuOpen && (
+                    <div className="popover wiki-share-menu">
+                      <div className="wiki-tpl-section">외부 읽기 전용 공유 링크</div>
+                      {shareBusy && !shareConfig ? (
+                        <p className="muted" style={{ padding: "6px 8px", fontSize: 12 }}>불러오는 중…</p>
+                      ) : (
+                        <div className="wiki-share-body">
+                          <label className="wiki-share-toggle">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(shareConfig?.enabled)}
+                              disabled={shareBusy}
+                              onChange={(e) =>
+                                updateShare({
+                                  enabled: e.target.checked,
+                                  expires_days: shareExpiryDays > 0 ? shareExpiryDays : null,
+                                })
+                              }
+                            />
+                            <span>외부 읽기 전용 공유 활성화</span>
+                          </label>
+                          <div className="wiki-share-row">
+                            <span className="muted" style={{ fontSize: 12 }}>유효 기간</span>
+                            <select
+                              value={shareExpiryDays}
+                              disabled={shareBusy}
+                              onChange={(e) => {
+                                const days = Number(e.target.value);
+                                setShareExpiryDays(days);
+                                if (shareConfig?.enabled) {
+                                  void updateShare({ enabled: true, expires_days: days > 0 ? days : null });
+                                }
+                              }}
+                            >
+                              <option value={0}>만료 없음</option>
+                              <option value={7}>7일</option>
+                              <option value={30}>30일</option>
+                              <option value={90}>90일</option>
+                            </select>
+                          </div>
+                          {shareConfig?.enabled && shareConfig.share_path && (
+                            <>
+                              <input
+                                className="wiki-share-url"
+                                readOnly
+                                value={`${window.location.origin}${shareConfig.share_path}`}
+                                onFocus={(e) => e.currentTarget.select()}
+                              />
+                              {shareConfig.expires_at && (
+                                <div className="muted" style={{ fontSize: 11 }}>
+                                  만료일: {shareConfig.expires_at.slice(0, 10)}
+                                </div>
+                              )}
+                              <div className="wiki-share-actions">
+                                <button type="button" className="btn btn-sm btn-primary" onClick={copyShareUrl}>
+                                  {shareCopied ? "복사됨 ✓" : "링크 복사"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-ghost"
+                                  disabled={shareBusy}
+                                  onClick={() =>
+                                    updateShare({
+                                      enabled: true,
+                                      expires_days: shareExpiryDays > 0 ? shareExpiryDays : null,
+                                      rotate_token: true,
+                                    })
+                                  }
+                                >
+                                  링크 재발급
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
               {canEdit && (
                 <div className="menu-anchor">
                   {(() => {
@@ -961,6 +1122,7 @@ export function WikiPage() {
                     <Markdown
                       links={resolver}
                       projectKey={project.key}
+                      embedVisited={[page.id]}
                       onConvertChecklistItem={canCreate && canEdit ? (txt) => createTaskFromWiki(txt, "checklist") : undefined}
                     >
                       {page.content}

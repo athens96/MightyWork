@@ -43,6 +43,7 @@ import type {
   ProjectInsights,
   ProjectUpdate,
   ProjectWebhook,
+  PublicWikiPage,
   QAResponse,
   RelationKind,
   ReleaseChangelogResponse,
@@ -64,6 +65,7 @@ import type {
   TrashItem,
   UnlinkedMention,
   User,
+  VaultImportResult,
   WebhookDelivery,
   WebhookPreset,
   WikiComment,
@@ -73,6 +75,7 @@ import type {
   WikiPageUpdate,
   WikiRevisionDetail,
   WikiRevisionSummary,
+  WikiShareConfig,
 } from "../types";
 
 export const authApi = {
@@ -310,6 +313,20 @@ export const wikiApi = {
     if (parentId) form.append("parent_id", parentId);
     return upload<WikiPage>(`/projects/${projectId}/wiki/import`, form);
   },
+  importVault: (projectId: string, file: File, parentId?: string | null) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (parentId) form.append("parent_id", parentId);
+    return upload<VaultImportResult>(`/projects/${projectId}/wiki/import-vault`, form);
+  },
+  getShare: (projectId: string, id: string) =>
+    http.get<WikiShareConfig>(`/projects/${projectId}/wiki/pages/${id}/share`),
+  saveShare: (
+    projectId: string,
+    id: string,
+    body: { enabled: boolean; expires_days?: number | null; rotate_token?: boolean },
+  ) => http.put<WikiShareConfig>(`/projects/${projectId}/wiki/pages/${id}/share`, body),
+  getPublic: (token: string) => http.get<PublicWikiPage>(`/public/wiki/${encodeURIComponent(token)}`),
   graph: (projectId: string, id: string, depth: 1 | 2) =>
     http.get<LocalGraph>(`/projects/${projectId}/wiki/pages/${id}/graph?depth=${depth}`),
   unlinkedMentions: (projectId: string, id: string) =>

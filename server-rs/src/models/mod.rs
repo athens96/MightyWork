@@ -940,6 +940,62 @@ pub struct WikiCommentCreate {
     pub quote: Option<String>,
 }
 
+// ---------------------------------------------------------------- MW-49: 위키 외부 읽기 전용 공유 링크
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WikiShareLink {
+    pub id: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub project_id: String,
+    pub page_id: String,
+    pub token: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+    pub created_by: String,
+}
+
+impl HasMeta for WikiShareLink {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn project_id(&self) -> Option<&str> {
+        Some(&self.project_id)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct WikiShareConfig {
+    pub enabled: bool,
+    pub token: String,
+    pub share_url: String,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct WikiShareUpdate {
+    pub enabled: bool,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub expires_days: Option<Option<i64>>,
+    #[serde(default)]
+    pub rotate_token: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PublicWikiPage {
+    pub project_name: String,
+    pub title: String,
+    pub content: String,
+    pub page_type: Option<PageType>,
+    pub status: Option<PageStatus>,
+    pub tags: Vec<String>,
+    pub updated_at: DateTime<Utc>,
+    pub verified_at: Option<DateTime<Utc>>,
+    pub verify_valid_days: Option<i64>,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
 impl HasMeta for WikiComment {
     fn id(&self) -> &str {
         &self.id

@@ -1,7 +1,8 @@
 /**
- * 마크다운 텍스트 속 [[페이지 제목]] / [[제목|표시 텍스트]] 와 일감 키(KEY-12)를 링크로 바꾸는 remark 플러그인.
- * 코드·인라인 코드·기존 링크 안은 건드리지 않는다. 판정 규칙은 서버 app/services/links.py 와 같다.
+ * 마크다운 텍스트 속 [[페이지 제목]] / [[제목#헤딩|표시 텍스트]] / [[#헤딩]] 와 일감 키(KEY-12)를 링크로 바꾸는 remark 플러그인.
+ * 코드·인라인 코드·기존 링크 안과 트랜스클루전(![[...]])은 건드리지 않는다.
  */
+import { slugifyHeading } from "./markdownHelpers";
 
 export interface LinkTaskInfo {
   id: string;
@@ -50,7 +51,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function remarkWikiLinks(resolver: LinkResolver) {
   const pattern = new RegExp(
-    String.raw`\[\[([^\[\]|\n]+?)(?:\|([^\[\]\n]*))?\]\]|(?<![A-Za-z0-9_-])${escapeRe(resolver.projectKey)}-(\d+)(?![A-Za-z0-9_])`,
+    String.raw`(?<!!)\[\[([^\[\]|\n]+?)(?:\|([^\[\]\n]*))?\]\]|(?<![A-Za-z0-9_-])${escapeRe(resolver.projectKey)}-(\d+)(?![A-Za-z0-9_])`,
     "g",
   );
 
@@ -75,14 +76,25 @@ export function remarkWikiLinks(resolver: LinkResolver) {
       const start = m.index ?? 0;
       if (start > last) out.push({ type: "text", value: text.slice(last, start) });
       if (m[1] !== undefined) {
-        const title = m[1].trim();
-        const label = m[2]?.trim() || title;
-        const id = resolver.pageId(title);
-        out.push(
-          id
-            ? link(`/projects/${resolver.projectId}/wiki/${id}`, label, "wikilink", undefined, { "data-wiki-id": id })
-            : link(MISSING_PREFIX + encodeURIComponent(title), label, "wikilink missing", `없는 페이지: ${title}`),
-        );
+        const rawTarget = m[1].trim();
+        const hashIdx = rawTarget.indexOf("#");
+        const pageTitle = (hashIdx >= 0 ? rawTarget.slice(0, hashIdx) : rawTarget).trim();
+        const heading = (hashIdx >= 0 ? rawTarget.slice(hashIdx + 1) : "").trim();
+        const headingSlug = heading ? slugifyHeading(heading, new Map()) : "";
+        const label = m[2]?.trim() || (pageTitle ? (heading ? `${pageTitle} › ${heading}` : pageTitle) : `#${heading}`);
+
+        if (!pageTitle && headingSlug) {
+          // 같은 문서 내 헤딩 앵커 링크 [[#섹션]]
+          out.push(link(`#${headingSlug}`, label, "wikilink wikilink-anchor", heading));
+        } else {
+          const id = resolver.pageId(pageTitle);
+          const href = id ? `/projects/${resolver.projectId}/wiki/${id}${headingSlug ? `#${headingSlug}` : ""}` : MISSING_PREFIX + encodeURIComponent(pageTitle);
+          out.push(
+            id
+              ? link(href, label, headingSlug ? "wikilink wikilink-anchor" : "wikilink", undefined, { "data-wiki-id": id })
+              : link(href, label, "wikilink missing", `없는 페이지: ${pageTitle}`),
+          );
+        }
       } else {
         const num = Number(m[3]);
         const t = resolver.task(num);

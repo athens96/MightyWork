@@ -790,3 +790,31 @@ export interface ProjectInsights {
   cycle_velocity: CycleVelocityPoint[];
   workload: AssigneeWorkload[];
 }
+
+// ---------------------------------------------------------------- MW-49: 위키 외부 읽기 공유 · Vault ZIP 가져오기
+
+export interface WikiShareConfig {
+  enabled: boolean;
+  token: string;
+  share_path: string;
+  expires_at: string | null;
+}
+
+export interface PublicWikiPage {
+  title: string;
+  content: string;
+  project_name: string;
+  project_key: string;
+  page_type: PageType | null;
+  status: PageStatus | null;
+  tags: string[];
+  updated_at: string;
+  verified_at?: string | null;
+  verify_valid_days?: number | null;
+  expires_at?: string | null;
+}
+
+export interface VaultImportResult {
+  created_count: number;
+  pages: WikiPageSummary[];
+}

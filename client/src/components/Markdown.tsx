@@ -17,12 +17,16 @@ import rehypeHighlight from "rehype-highlight";
 import "highlight.js/styles/github-dark.css";
 import { requestFile } from "../api/http";
 import { parseCalloutHeader, parseToggleHeader, slugifyHeading, type HeadingItem } from "../lib/markdownHelpers";
+import { extractMarkdownSection, splitWikiEmbedBlocks } from "../lib/wikiTransclusion";
+import { fetchWikiPreview } from "../lib/wikiPreviewCache";
 import { hasTaskKey } from "../lib/wikiToTask";
 import { MISSING_PREFIX, remarkWikiLinks, type LinkResolver } from "../lib/wikilinks";
+import type { WikiPage } from "../types";
 import { LinkHoverCard, type HoverCardTarget } from "./LinkHoverCard";
 import { MediaLightbox, type LightboxMedia } from "./MediaLightbox";
 
 const MermaidBlock = lazy(() => import("./MermaidBlock"));
+const MAX_EMBED_DEPTH = 2;
 
 const ATTACHMENT_RE = /^\/api(\/projects\/[^/]+\/attachments\/[^/]+)$/;
 const LANG_RE = /language-([a-zA-Z0-9_+-]+)/;
@@ -304,6 +308,27 @@ function makeComponents(
         );
       }
 
+      // 같은 문서 내 헤딩 앵커 (#h-...) 부드럽게 스크롤
+      if (href.startsWith("#")) {
+        const targetId = href.slice(1);
+        return (
+          <a
+            href={href}
+            title={title ?? undefined}
+            className={className}
+            onClick={(e) => {
+              const el = document.getElementById(targetId);
+              if (el) {
+                e.preventDefault();
+                el.scrollIntoView({ behavior: "smooth", block: "start" });
+              }
+            }}
+          >
+            {children}
+          </a>
+        );
+      }
+
       // 앱 내부 링크는 새로고침 없이 이동
       if (href.startsWith("/")) {
         return (
@@ -356,8 +381,119 @@ export function TableOfContents({ headings }: { headings: HeadingItem[] }) {
   );
 }
 
+/** MW-49: ![[문서]] / ![[문서#섹션]] 실시간 인라인 임베드(트랜스클루전) 카드 — 순환 참조·최대 깊이 방지 */
+function WikiEmbedBlock({
+  target,
+  heading,
+  resolver,
+  embedDepth,
+  embedVisited,
+  projectKey,
+}: {
+  target: string;
+  heading: string | null;
+  resolver: LinkResolver;
+  embedDepth: number;
+  embedVisited: string[];
+  projectKey?: string;
+}) {
+  const targetId = resolver.pageId(target);
+  const [loaded, setLoaded] = useState<WikiPage | null>(null);
+  const [loading, setLoading] = useState(Boolean(targetId));
+
+  const isCycle = Boolean(targetId && embedVisited.includes(targetId));
+  const isTooDeep = embedDepth >= MAX_EMBED_DEPTH;
+
+  useEffect(() => {
+    if (!targetId || isCycle || isTooDeep) {
+      setLoaded(null);
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    fetchWikiPreview(resolver.projectId, targetId).then((p) => {
+      if (!active) return;
+      setLoaded(p);
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [resolver.projectId, targetId, isCycle, isTooDeep]);
+
+  const headingSlug = heading ? slugifyHeading(heading, new Map()) : "";
+  const linkTo = targetId
+    ? `/projects/${resolver.projectId}/wiki/${targetId}${headingSlug ? `#${headingSlug}` : ""}`
+    : null;
+  const label = heading ? `${target} › ${heading}` : target;
+
+  if (!targetId) {
+    return (
+      <div className="wiki-embed-card is-missing">
+        <div className="wiki-embed-head">
+          <span className="wiki-embed-badge">임베드</span>
+          <span>{label}</span>
+          <span className="muted">· 존재하지 않는 문서</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (isCycle || isTooDeep) {
+    return (
+      <div className="wiki-embed-card is-notice">
+        <div className="wiki-embed-head">
+          <span className="wiki-embed-badge">임베드</span>
+          {linkTo && <Link to={linkTo}>{label}</Link>}
+          <span className="muted">· {isCycle ? "순환 참조로 중첩 표시를 생략했습니다" : "최대 중첩 깊이에 도달했습니다"}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const sliced = loaded
+    ? heading
+      ? extractMarkdownSection(loaded.content, heading)
+      : loaded.content
+    : null;
+
+  return (
+    <aside className="wiki-embed-card" aria-label={`임베드된 문서: ${label}`}>
+      <div className="wiki-embed-head">
+        <span className="wiki-embed-badge">↳ 임베드</span>
+        {linkTo && (
+          <Link to={linkTo} className="wiki-embed-title">
+            {label}
+          </Link>
+        )}
+      </div>
+      <div className="wiki-embed-body">
+        {loading ? (
+          <p className="muted">문서 내용을 불러오는 중…</p>
+        ) : !loaded ? (
+          <p className="muted">문서를 불러올 수 없습니다.</p>
+        ) : sliced === null ? (
+          <p className="muted">"{heading}" 섹션을 찾을 수 없습니다.</p>
+        ) : !sliced.trim() ? (
+          <p className="muted">(내용 없음)</p>
+        ) : (
+          <Markdown
+            links={resolver}
+            projectKey={projectKey}
+            embedDepth={embedDepth + 1}
+            embedVisited={[...embedVisited, targetId]}
+          >
+            {sliced}
+          </Markdown>
+        )}
+      </div>
+    </aside>
+  );
+}
+
 /**
- * GitHub 스타일 마크다운 렌더러 (표, 체크리스트, 콜아웃, 헤딩 앵커, 코드 하이라이트·복사, Mermaid 지연 렌더, 라이트박스, 스마트 칩·호버 미리보기).
+ * GitHub 스타일 마크다운 렌더러 (표, 체크리스트, 콜아웃, 헤딩 앵커, 코드 하이라이트·복사, Mermaid 지연 렌더, 라이트박스, 스마트 칩·호버 미리보기, ![[트랜스클루전]]).
  * links 를 넘기면 [[페이지]] 위키 링크와 일감 키(KEY-12)를 링크로 바꾼다.
  * 원시 HTML 은 렌더링하지 않는다(XSS 방지) — react-markdown 기본 동작.
  */
@@ -367,12 +503,16 @@ export function Markdown({
   links,
   onConvertChecklistItem,
   projectKey,
+  embedDepth = 0,
+  embedVisited = [],
 }: {
   children: string;
   className?: string;
   links?: LinkResolver;
   onConvertChecklistItem?: (text: string) => void;
   projectKey?: string;
+  embedDepth?: number;
+  embedVisited?: string[];
 }) {
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
   const [hoverTarget, setHoverTarget] = useState<HoverCardTarget | null>(null);
@@ -440,7 +580,9 @@ export function Markdown({
   const remarkPlugins = useMemo(() => (links ? [remarkGfm, remarkWikiLinks(links)] : [remarkGfm]), [links]);
   const rehypePlugins = useMemo(() => [[rehypeHighlight, { plainText: ["mermaid"] }] as [typeof rehypeHighlight, { plainText: string[] }]], []);
 
-  // hoverTarget / lightbox 상태 변경 시 본문(Mermaid·AuthImage·코드블록)이 언마운트/재렌더되지 않도록 메모이즈
+  const embedVisitedKey = embedVisited.join(",");
+
+  // hoverTarget / lightbox 상태 변경 시 본문(Mermaid·AuthImage·코드블록·임베드)이 언마운트/재렌더되지 않도록 메모이즈
   const renderedMarkdown = useMemo(() => {
     const stableHooks: RenderHooks = {
       onOpenLightbox: (m) => hooksRef.current.onOpenLightbox(m),
@@ -449,12 +591,43 @@ export function Markdown({
     };
     const seenHeadings = new Map<string, number>();
     const components = makeComponents(links, onConvertChecklistItem, projectKey, seenHeadings, stableHooks);
-    return (
-      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
-        {children}
-      </ReactMarkdown>
+
+    if (!links) {
+      return (
+        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+          {children}
+        </ReactMarkdown>
+      );
+    }
+
+    const segments = splitWikiEmbedBlocks(children);
+    if (segments.length === 1 && segments[0].kind === "markdown") {
+      return (
+        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+          {children}
+        </ReactMarkdown>
+      );
+    }
+
+    const visited = embedVisitedKey ? embedVisitedKey.split(",") : [];
+    return segments.map((seg, idx) =>
+      seg.kind === "embed" ? (
+        <WikiEmbedBlock
+          key={`embed-${idx}-${seg.target}-${seg.heading ?? ""}`}
+          target={seg.target}
+          heading={seg.heading}
+          resolver={links}
+          embedDepth={embedDepth}
+          embedVisited={visited}
+          projectKey={projectKey}
+        />
+      ) : (
+        <ReactMarkdown key={`md-${idx}`} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+          {seg.content}
+        </ReactMarkdown>
+      ),
     );
-  }, [children, links, onConvertChecklistItem, projectKey, remarkPlugins, rehypePlugins]);
+  }, [children, links, onConvertChecklistItem, projectKey, remarkPlugins, rehypePlugins, embedDepth, embedVisitedKey]);
 
   return (
     <div className={`markdown ${className}`}>
