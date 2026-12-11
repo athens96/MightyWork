@@ -7,6 +7,7 @@ import { can as canDo } from "../../lib/permissions";
 import { useAutoRefresh } from "../../lib/useAutoRefresh";
 import type { Cycle, CycleStatus } from "../../types";
 import { useCurrentProject } from "../projects/ProjectLayout";
+import { InsightsSection } from "./InsightsSection";
 import { MilestonesSection } from "./MilestonesSection";
 import { ReleasesSection } from "./ReleasesSection";
 
@@ -102,7 +103,14 @@ export function CyclesPage() {
   const project = useCurrentProject();
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
-  const activeTab = tabParam === "milestones" ? "milestones" : tabParam === "releases" ? "releases" : "cycles";
+  const activeTab =
+    tabParam === "milestones"
+      ? "milestones"
+      : tabParam === "releases"
+        ? "releases"
+        : tabParam === "insights"
+          ? "insights"
+          : "cycles";
   const [cycles, setCycles] = useState<Cycle[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -221,6 +229,9 @@ export function CyclesPage() {
           <button aria-pressed={activeTab === "releases"} onClick={() => setSearchParams({ tab: "releases" }, { replace: true })}>
             릴리즈 · 버전
           </button>
+          <button aria-pressed={activeTab === "insights"} onClick={() => setSearchParams({ tab: "insights" }, { replace: true })}>
+            흐름 인사이트
+          </button>
         </div>
       </div>
 
@@ -228,6 +239,8 @@ export function CyclesPage() {
         <MilestonesSection project={project} />
       ) : activeTab === "releases" ? (
         <ReleasesSection project={project} />
+      ) : activeTab === "insights" ? (
+        <InsightsSection project={project} />
       ) : (
         <>
       <section className="tiles">

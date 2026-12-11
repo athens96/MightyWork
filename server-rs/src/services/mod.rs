@@ -3,6 +3,7 @@ pub mod audit;
 pub mod events;
 pub mod export;
 pub mod graph;
+pub mod insights;
 pub mod knowledge_extract;
 pub mod knowledge_qa;
 pub mod links;

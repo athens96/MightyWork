@@ -738,6 +738,12 @@ pub struct WikiPage {
     pub deleted_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub deleted_by: Option<String>,
+    #[serde(default)]
+    pub verified_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub verified_by: Option<String>,
+    #[serde(default)]
+    pub verify_valid_days: Option<i64>,
 }
 
 impl HasMeta for WikiPage {
@@ -803,6 +809,12 @@ pub struct WikiPageSummary {
     pub backlink_count: usize,
     pub broken_link_count: usize,
     pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub verified_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub verified_by: Option<String>,
+    #[serde(default)]
+    pub verify_valid_days: Option<i64>,
 }
 
 impl WikiPageSummary {
@@ -819,8 +831,85 @@ impl WikiPageSummary {
             backlink_count,
             broken_link_count,
             updated_at: p.updated_at,
+            verified_at: p.verified_at,
+            verified_by: p.verified_by.clone(),
+            verify_valid_days: p.verify_valid_days,
         }
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct WikiVerifyRequest {
+    #[serde(default)]
+    pub valid_days: Option<i64>,
+    #[serde(default)]
+    pub clear: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WikiTemplate {
+    pub id: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub project_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub title_template: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub page_type: Option<PageType>,
+    #[serde(default)]
+    pub status: Option<PageStatus>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub created_by: String,
+}
+
+impl HasMeta for WikiTemplate {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn project_id(&self) -> Option<&str> {
+        Some(&self.project_id)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WikiTemplateCreate {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub title_template: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub page_type: Option<PageType>,
+    #[serde(default)]
+    pub status: Option<PageStatus>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct WikiTemplateUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub title_template: Option<String>,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub page_type: Option<Option<PageType>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub status: Option<Option<PageStatus>>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -833,6 +922,8 @@ pub struct WikiComment {
     pub author_id: String,
     pub body: String,
     #[serde(default)]
+    pub quote: Option<String>,
+    #[serde(default)]
     pub resolved: bool,
     #[serde(default)]
     pub resolved_by: Option<String>,
@@ -840,6 +931,13 @@ pub struct WikiComment {
     pub reactions: HashMap<String, Vec<String>>,
     #[serde(default)]
     pub via_client: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WikiCommentCreate {
+    pub body: String,
+    #[serde(default)]
+    pub quote: Option<String>,
 }
 
 impl HasMeta for WikiComment {

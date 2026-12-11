@@ -10,9 +10,10 @@ use serde_json::json;
 use crate::db::Database;
 use crate::error::{ApiError, ApiResult};
 use crate::models::{
-    clean_string_list, new_id, toggle_reaction_map, utcnow, CommentBody, PageStatus, PageType,
-    Permission, Project, ReactionToggle, WikiComment, WikiCommentUpdate, WikiPage, WikiPageCreate,
-    WikiPageSummary, WikiPageUpdate, WikiRevisionDetail, WikiRevisionSummary, ALLOWED_REACTIONS,
+    clean_string_list, new_id, toggle_reaction_map, utcnow, PageStatus, PageType, Permission,
+    Project, ReactionToggle, WikiComment, WikiCommentCreate, WikiCommentUpdate, WikiPage,
+    WikiPageCreate, WikiPageSummary, WikiPageUpdate, WikiRevisionDetail, WikiRevisionSummary,
+    WikiTemplate, WikiTemplateCreate, WikiTemplateUpdate, WikiVerifyRequest, ALLOWED_REACTIONS,
 };
 use crate::routes::deps::{require_perm, require_project_access, AuthUser};
 use crate::services::access::is_member_user;
@@ -54,6 +55,18 @@ pub fn router() -> Router<AppState> {
         .route(
             "/projects/{project_id}/wiki/pages/{page_id}/revisions/{rev_id}/restore",
             post(restore_page_revision),
+        )
+        .route(
+            "/projects/{project_id}/wiki/pages/{page_id}/verify",
+            post(verify_page),
+        )
+        .route(
+            "/projects/{project_id}/wiki/templates",
+            get(list_wiki_templates).post(create_wiki_template),
+        )
+        .route(
+            "/projects/{project_id}/wiki/templates/{template_id}",
+            patch(update_wiki_template).delete(delete_wiki_template),
         )
 }
 
@@ -200,6 +213,9 @@ async fn create_page(
         updated_by: user.id.clone(),
         deleted_at: None,
         deleted_by: None,
+        verified_at: None,
+        verified_by: None,
+        verify_valid_days: None,
     };
     state.db.wiki_pages.create(&page)?;
     record_revision(&state.db, &page, &user.id, "초기 작성", None)?;
@@ -404,7 +420,7 @@ async fn create_page_comment(
     State(state): State<AppState>,
     Path((project_id, page_id)): Path<(String, String)>,
     AuthUser(user): AuthUser,
-    Json(body): Json<CommentBody>,
+    Json(body): Json<WikiCommentCreate>,
 ) -> ApiResult<(StatusCode, Json<WikiComment>)> {
     let access = require_project_access(&state, &project_id, &user)?;
     require_perm(&access, Permission::Create)?;
@@ -412,6 +428,11 @@ async fn create_page_comment(
     if body.body.is_empty() || body.body.chars().count() > 20_000 {
         return Err(ApiError::unprocessable("body must be 1..20000 chars"));
     }
+    let quote = body
+        .quote
+        .map(|q| q.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|q| !q.is_empty())
+        .map(|q| q.chars().take(400).collect::<String>());
 
     let now = utcnow();
     let comment = WikiComment {
@@ -422,6 +443,7 @@ async fn create_page_comment(
         page_id: page.id.clone(),
         author_id: user.id.clone(),
         body: body.body,
+        quote,
         resolved: false,
         resolved_by: None,
         reactions: HashMap::new(),
@@ -681,4 +703,160 @@ async fn restore_page_revision(
         json!({ "page_id": restored.id }),
     );
     Ok(Json(restored))
+}
+
+// ---------------------------------------------------------------- MW-47: 문서 검증(Verified) & 커스텀 위키 템플릿
+
+async fn verify_page(
+    State(state): State<AppState>,
+    Path((project_id, page_id)): Path<(String, String)>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<WikiVerifyRequest>,
+) -> ApiResult<Json<WikiPage>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    require_perm(&access, Permission::Edit)?;
+    let mut page = get_active_page(&state.db, &access.project.id, &page_id)?;
+
+    let mut details = HashMap::new();
+    let summary = if body.clear {
+        page.verified_at = None;
+        page.verified_by = None;
+        page.verify_valid_days = None;
+        details.insert("cleared".into(), json!(true));
+        format!("위키 '{}' 검증 상태 해제", page.title)
+    } else {
+        let valid_days = body.valid_days.unwrap_or(90).clamp(7, 365);
+        page.verified_at = Some(utcnow());
+        page.verified_by = Some(user.id.clone());
+        page.verify_valid_days = Some(valid_days);
+        details.insert("valid_days".into(), json!(valid_days));
+        format!("위키 '{}' 최신 문서로 검증 ({}일 유효)", page.title, valid_days)
+    };
+
+    state.db.wiki_pages.update(&page)?;
+    record_audit(
+        &state.db,
+        &access.project.id,
+        &user.id,
+        if body.clear { "wiki.unverified" } else { "wiki.verified" },
+        "wiki",
+        &page.id,
+        summary,
+        details,
+    );
+    publish_event(
+        &state.db,
+        &state.events,
+        &access.project.id,
+        "wiki.updated",
+        json!({ "page_id": page.id }),
+    );
+    Ok(Json(page))
+}
+
+async fn list_wiki_templates(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    AuthUser(user): AuthUser,
+) -> ApiResult<Json<Vec<WikiTemplate>>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    let mut items = state.db.wiki_templates.list_by_project(&access.project.id)?;
+    items.sort_by_key(|t| t.created_at);
+    Ok(Json(items))
+}
+
+async fn create_wiki_template(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<WikiTemplateCreate>,
+) -> ApiResult<(StatusCode, Json<WikiTemplate>)> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    require_perm(&access, Permission::Create)?;
+    let name = body.name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(ApiError::unprocessable("name must be 1..100 chars"));
+    }
+    let now = utcnow();
+    let tpl = WikiTemplate {
+        id: new_id(),
+        created_at: now,
+        updated_at: now,
+        project_id: access.project.id,
+        name,
+        description: body.description.trim().chars().take(200).collect(),
+        title_template: body.title_template.trim().chars().take(200).collect(),
+        content: body.content.chars().take(50_000).collect(),
+        page_type: body.page_type,
+        status: body.status,
+        tags: clean_string_list(&body.tags).into_iter().take(20).collect(),
+        created_by: user.id,
+    };
+    state.db.wiki_templates.create(&tpl)?;
+    Ok((StatusCode::CREATED, Json(tpl)))
+}
+
+async fn update_wiki_template(
+    State(state): State<AppState>,
+    Path((project_id, template_id)): Path<(String, String)>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<WikiTemplateUpdate>,
+) -> ApiResult<Json<WikiTemplate>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    require_perm(&access, Permission::Edit)?;
+    let mut tpl = state
+        .db
+        .wiki_templates
+        .get(&template_id)?
+        .ok_or_else(|| ApiError::not_found("Wiki template not found"))?;
+    if tpl.project_id != access.project.id {
+        return Err(ApiError::not_found("Wiki template not found"));
+    }
+    if let Some(name) = body.name {
+        let cleaned = name.trim().to_string();
+        if cleaned.is_empty() || cleaned.chars().count() > 100 {
+            return Err(ApiError::unprocessable("name must be 1..100 chars"));
+        }
+        tpl.name = cleaned;
+    }
+    if let Some(desc) = body.description {
+        tpl.description = desc.trim().chars().take(200).collect();
+    }
+    if let Some(tt) = body.title_template {
+        tpl.title_template = tt.trim().chars().take(200).collect();
+    }
+    if let Some(content) = body.content {
+        tpl.content = content.chars().take(50_000).collect();
+    }
+    if let Some(pt) = body.page_type {
+        tpl.page_type = pt;
+    }
+    if let Some(st) = body.status {
+        tpl.status = st;
+    }
+    if let Some(tags) = body.tags {
+        tpl.tags = clean_string_list(&tags).into_iter().take(20).collect();
+    }
+    tpl.updated_at = utcnow();
+    state.db.wiki_templates.update(&tpl)?;
+    Ok(Json(tpl))
+}
+
+async fn delete_wiki_template(
+    State(state): State<AppState>,
+    Path((project_id, template_id)): Path<(String, String)>,
+    AuthUser(user): AuthUser,
+) -> ApiResult<StatusCode> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    require_perm(&access, Permission::Delete)?;
+    let tpl = state
+        .db
+        .wiki_templates
+        .get(&template_id)?
+        .ok_or_else(|| ApiError::not_found("Wiki template not found"))?;
+    if tpl.project_id != access.project.id {
+        return Err(ApiError::not_found("Wiki template not found"));
+    }
+    state.db.wiki_templates.delete(&template_id)?;
+    Ok(StatusCode::NO_CONTENT)
 }

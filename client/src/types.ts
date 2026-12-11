@@ -300,6 +300,9 @@ export interface WikiPage {
   updated_by: string;
   created_at: string;
   updated_at: string;
+  verified_at?: string | null;
+  verified_by?: string | null;
+  verify_valid_days?: number | null;
 }
 
 export interface WikiPageSummary {
@@ -314,7 +317,37 @@ export interface WikiPageSummary {
   backlink_count?: number;
   broken_link_count?: number;
   updated_at: string;
+  verified_at?: string | null;
+  verified_by?: string | null;
+  verify_valid_days?: number | null;
 }
+
+export interface CustomWikiTemplate {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string;
+  title_template: string;
+  content: string;
+  page_type: PageType | null;
+  status: PageStatus | null;
+  tags: string[];
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomWikiTemplateCreate {
+  name: string;
+  description?: string;
+  title_template?: string;
+  content?: string;
+  page_type?: PageType | null;
+  status?: PageStatus | null;
+  tags?: string[];
+}
+
+export type CustomWikiTemplateUpdate = Partial<CustomWikiTemplateCreate>;
 
 export type WikiPageCreate = Pick<WikiPage, "title"> &
   Partial<Pick<WikiPage, "content" | "parent_id" | "page_type" | "status" | "tags" | "aliases">>;
@@ -328,6 +361,7 @@ export interface WikiComment {
   page_id: string;
   author_id: string;
   body: string;
+  quote?: string | null;
   resolved: boolean;
   resolved_by: string | null;
   reactions?: Record<string, string[]>;
@@ -687,4 +721,72 @@ export interface IntakeConfig {
   enabled: boolean;
   token: string;
   intake_url: string;
+}
+
+// ---------------------------------------------------------------- MW-48: 프로젝트 흐름 인사이트
+
+export interface InsightsSummary {
+  window_days: number;
+  total_tasks: number;
+  completed_in_window: number;
+  active_wip: number;
+  avg_cycle_time_hours: number | null;
+  median_cycle_time_hours: number | null;
+  avg_lead_time_hours: number | null;
+  median_lead_time_hours: number | null;
+  throughput_per_week: number;
+  bottleneck_stage: PipelineStage | null;
+  bottleneck_label: string | null;
+}
+
+export interface StageBottleneck {
+  stage: PipelineStage;
+  label: string;
+  avg_hours: number;
+  median_hours: number;
+  sample_count: number;
+  current_count: number;
+  wip_limit: number | null;
+}
+
+export interface WeeklyThroughputPoint {
+  week_start: string;
+  label: string;
+  created_tasks: number;
+  completed_tasks: number;
+  completed_points: number;
+}
+
+export interface CycleVelocityPoint {
+  id: string;
+  name: string;
+  status: string;
+  start_date: string;
+  end_date: string;
+  total_tasks: number;
+  done_tasks: number;
+  total_points: number;
+  done_points: number;
+  completion_pct: number;
+}
+
+export interface AssigneeWorkload {
+  user_id: string | null;
+  name: string;
+  email: string;
+  picture: string | null;
+  in_progress: number;
+  review_qa: number;
+  todo: number;
+  done_in_window: number;
+  active_points: number;
+  overdue_count: number;
+}
+
+export interface ProjectInsights {
+  summary: InsightsSummary;
+  stage_bottlenecks: StageBottleneck[];
+  weekly_throughput: WeeklyThroughputPoint[];
+  cycle_velocity: CycleVelocityPoint[];
+  workload: AssigneeWorkload[];
 }

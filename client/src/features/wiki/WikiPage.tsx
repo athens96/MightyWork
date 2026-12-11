@@ -3,13 +3,14 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { attachmentsApi, membersApi, tasksApi, wikiApi } from "../../api";
 import { ApiError, saveBlob } from "../../api/http";
 import { useAuth } from "../../auth/AuthContext";
-import type { Attachment, LocalGraph, PageLinks, Task, UnlinkedMention, User, WikiComment, WikiPage as WikiPageType, WikiPageSummary } from "../../types";
+import type { Attachment, CustomWikiTemplate, CustomWikiTemplateCreate, LocalGraph, PageLinks, Task, UnlinkedMention, User, WikiComment, WikiPage as WikiPageType, WikiPageSummary } from "../../types";
 import { LocalGraphView } from "./LocalGraphView";
 import { ExportMenu } from "./ExportMenu";
 import { PropertiesBar, PropertiesEditor } from "./pageProps";
 import { WikiComments } from "./WikiComments";
 import { WikiHistoryDrawer } from "./WikiHistoryDrawer";
 import { WikiIndex } from "./WikiIndex";
+import { WikiTemplateModal } from "./WikiTemplateModal";
 import type { WikiCrepeEditorHandle } from "./WikiCrepeEditor";
 
 const WikiCrepeEditor = lazy(() => import("./WikiCrepeEditor"));
@@ -39,6 +40,7 @@ import { extractImageFile, insertUploadedImage } from "../../lib/editorUpload";
 import { timeAgo, todayYmd } from "../../lib/time";
 import { useAutoRefresh } from "../../lib/useAutoRefresh";
 import { useLinkResolver } from "../../lib/useLinkResolver";
+import { applyInlineCommentHighlights, getWikiVerifyState, renderWikiTemplateText } from "../../lib/wikiHealth";
 import { invalidateWikiPreview } from "../../lib/wikiPreviewCache";
 import { decidePageSyncAction, planWikiRefresh } from "../../lib/wikiRefresh";
 import { collectDescendantIds, WIKI_TEMPLATES, type WikiTemplate } from "../../lib/wikiTemplates";
@@ -101,6 +103,14 @@ export function WikiPage() {
   const [navOpen, setNavOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [tplOpen, setTplOpen] = useState(false);
+  const [customTemplates, setCustomTemplates] = useState<CustomWikiTemplate[]>([]);
+  const [tplModalOpen, setTplModalOpen] = useState(false);
+  const [tplModalDraft, setTplModalDraft] = useState<CustomWikiTemplateCreate | null>(null);
+  const [verifyMenuOpen, setVerifyMenuOpen] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [inlineComposer, setInlineComposer] = useState<{ quote: string; top: number; left: number; body: string } | null>(null);
+  const [inlineBusy, setInlineBusy] = useState(false);
+  const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [selectionPop, setSelectionPop] = useState<{ text: string; top: number; left: number } | null>(null);
   const [createdNotice, setCreatedNotice] = useState<{ id: string; key: string; title: string } | null>(null);
@@ -151,6 +161,7 @@ export function WikiPage() {
     reloadTree();
     membersApi.list(project.id).then((m) => setMembers(m.flatMap((x) => (x.user ? [x.user] : []))), () => {});
     tasksApi.list(project.id).then(setProjectTasks, () => {});
+    wikiApi.listTemplates(project.id).then(setCustomTemplates, () => {});
   }, [reloadTree, project.id]);
 
   // 새 페이지 생성 직후에는 navigate state 로 편집 모드 진입
@@ -161,6 +172,9 @@ export function WikiPage() {
     setConflict(null);
     setNavOpen(false);
     setSelectionPop(null);
+    setInlineComposer(null);
+    setVerifyMenuOpen(false);
+    setFocusedCommentId(null);
     setCreatedNotice(null);
     if (!pageId) return setPage(null);
     let cancelled = false;
@@ -201,6 +215,66 @@ export function WikiPage() {
     await reloadTree();
     navigate(`${basePath}/${created.id}`, { state: { edit: true } });
   };
+
+  const createFromCustomTemplate = async (tpl: CustomWikiTemplate, parentId: string | null = null) => {
+    setTplOpen(false);
+    const today = todayYmd();
+    const title = renderWikiTemplateText(tpl.title_template || tpl.name, today).trim() || tpl.name;
+    const content = renderWikiTemplateText(tpl.content, today);
+    const created = await wikiApi.create(project.id, {
+      title,
+      content,
+      parent_id: parentId,
+      page_type: tpl.page_type ?? undefined,
+      status: tpl.status ?? undefined,
+      tags: [...tpl.tags],
+    });
+    await reloadTree();
+    navigate(`${basePath}/${created.id}`, { state: { edit: true } });
+  };
+
+  const applyVerify = async (opts: { valid_days?: number; clear?: boolean }) => {
+    if (!page || verifyBusy) return;
+    setVerifyBusy(true);
+    setVerifyMenuOpen(false);
+    try {
+      const updated = await wikiApi.verify(project.id, page.id, opts);
+      setPage(updated);
+      invalidateWikiPreview(project.id, updated.id);
+      reloadTree();
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const submitInlineComment = async () => {
+    if (!page || !inlineComposer || !inlineComposer.body.trim() || inlineBusy) return;
+    setInlineBusy(true);
+    try {
+      const created = await wikiApi.createComment(project.id, page.id, inlineComposer.body.trim(), inlineComposer.quote);
+      setComments((prev) => [...prev, created]);
+      setInlineComposer(null);
+      setFocusedCommentId(created.id);
+      requestAnimationFrame(() => {
+        document.getElementById(`wiki-comment-${created.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    } finally {
+      setInlineBusy(false);
+    }
+  };
+
+  // MW-47: 미해결 인라인 댓글의 인용문 본문 하이라이트 적용
+  useEffect(() => {
+    if (editing || !page || !mdWrapRef.current) return;
+    const unresolvedQuotes = comments
+      .filter((c) => !c.resolved && c.quote)
+      .map((c) => ({ commentId: c.id, quote: c.quote! }));
+    if (unresolvedQuotes.length === 0) return;
+    return applyInlineCommentHighlights(mdWrapRef.current, unresolvedQuotes, focusedCommentId, (commentId) => {
+      setFocusedCommentId(commentId);
+      document.getElementById(`wiki-comment-${commentId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }, [editing, page?.id, page?.content, comments, focusedCommentId]);
 
   const movePage = async (targetId: string, newParentId: string | null) => {
     try {
@@ -530,7 +604,7 @@ export function WikiPage() {
   );
 
   const handleWikiMouseUp = () => {
-    if (!canCreate || !canEdit || !mdWrapRef.current) {
+    if (!canCreate || !mdWrapRef.current) {
       setSelectionPop(null);
       return;
     }
@@ -606,6 +680,24 @@ export function WikiPage() {
                 </button>
                 {tplOpen && (
                   <div className="popover wiki-tpl-menu">
+                    {customTemplates.length > 0 && (
+                      <>
+                        <div className="wiki-tpl-section">프로젝트 템플릿</div>
+                        {customTemplates.map((tpl) => (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            className="menu-item"
+                            onClick={() => createFromCustomTemplate(tpl, page?.id ?? null)}
+                          >
+                            <span>{tpl.name}</span>
+                            {tpl.description && <span className="muted">{tpl.description}</span>}
+                          </button>
+                        ))}
+                        <div className="menu-sep" />
+                      </>
+                    )}
+                    <div className="wiki-tpl-section">기본 템플릿</div>
                     {WIKI_TEMPLATES.map((tpl) => (
                       <button
                         key={tpl.id}
@@ -617,6 +709,18 @@ export function WikiPage() {
                         <span className="muted">{tpl.desc}</span>
                       </button>
                     ))}
+                    <div className="menu-sep" />
+                    <button
+                      type="button"
+                      className="menu-item"
+                      onClick={() => {
+                        setTplOpen(false);
+                        setTplModalDraft(null);
+                        setTplModalOpen(true);
+                      }}
+                    >
+                      <span>⚙ 템플릿 관리 · 새로 만들기</span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -705,6 +809,73 @@ export function WikiPage() {
                 {focusMode ? "집중 해제" : "집중 보기"}
               </button>
               <ExportMenu projectId={project.id} pageId={page.id} hasChildren={pages.some((p) => p.parent_id === page.id)} />
+              {canEdit && (
+                <div className="menu-anchor">
+                  {(() => {
+                    const vs = getWikiVerifyState(page);
+                    return (
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${vs.status === "verified" ? "btn-verified" : vs.status === "expired" ? "btn-verify-expired" : ""}`}
+                        disabled={verifyBusy}
+                        onClick={() => setVerifyMenuOpen((o) => !o)}
+                        title={
+                          vs.status === "verified"
+                            ? `최신 문서로 검증됨 (${vs.daysLeft}일 남음)`
+                            : vs.status === "expired"
+                              ? "문서 검증 유효 기간이 만료되었습니다"
+                              : "최신 문서로 검증 표시"
+                        }
+                      >
+                        {vs.status === "verified" ? `✓ 검증됨 (${vs.daysLeft}일)` : vs.status === "expired" ? "검증 만료" : "✓ 검증"}
+                      </button>
+                    );
+                  })()}
+                  {verifyMenuOpen && (
+                    <div className="popover wiki-verify-menu">
+                      <div className="wiki-tpl-section">문서 최신성 검증</div>
+                      <button type="button" className="menu-item" onClick={() => applyVerify({ valid_days: 30 })}>
+                        <span>✓ 검증 (30일 유효)</span>
+                      </button>
+                      <button type="button" className="menu-item" onClick={() => applyVerify({ valid_days: 90 })}>
+                        <span>✓ 검증 (90일 유효 · 기본)</span>
+                      </button>
+                      <button type="button" className="menu-item" onClick={() => applyVerify({ valid_days: 180 })}>
+                        <span>✓ 검증 (180일 유효)</span>
+                      </button>
+                      {page.verified_at && (
+                        <>
+                          <div className="menu-sep" />
+                          <button type="button" className="menu-item" onClick={() => applyVerify({ clear: true })}>
+                            <span className="muted">검증 해제</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              {canCreate && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  title="현재 문서 구조를 프로젝트 위키 템플릿으로 저장"
+                  onClick={() => {
+                    setTplModalDraft({
+                      name: `${page.title} 템플릿`,
+                      description: "",
+                      title_template: `${page.title} {{date}}`,
+                      content: page.content,
+                      page_type: page.page_type,
+                      status: page.status ?? "draft",
+                      tags: [...page.tags],
+                    });
+                    setTplModalOpen(true);
+                  }}
+                >
+                  템플릿 저장
+                </button>
+              )}
               <button className="btn btn-sm" onClick={() => setHistoryOpen(true)} title="버전 히스토리">
                 <HistoryIcon size={12} /> 히스토리
               </button>
@@ -728,6 +899,21 @@ export function WikiPage() {
               <h1 className="wiki-doc-title">{page.title}</h1>
               <p className="wiki-doc-meta">
                 {timeAgo(page.updated_at)} 수정
+                {(() => {
+                  const vs = getWikiVerifyState(page);
+                  if (vs.status === "unverified") return null;
+                  const verifier = page.verified_by ? members.find((u) => u.id === page.verified_by) : undefined;
+                  const who = verifier ? verifier.name || verifier.email : "";
+                  return vs.status === "verified" ? (
+                    <span className="pill tone-done" style={{ marginLeft: 8 }} title={page.verified_at ? `${timeAgo(page.verified_at)} 검증` : undefined}>
+                      ✓ 검증됨{who ? ` · ${who}` : ""} · {vs.daysLeft}일 유효
+                    </span>
+                  ) : (
+                    <span className="pill tone-wait" style={{ marginLeft: 8 }}>
+                      검증 만료 ({vs.validDays}일 경과)
+                    </span>
+                  );
+                })()}
                 {page.aliases.length > 0 && (
                   <span className="alias-list">
                     별칭
@@ -785,15 +971,73 @@ export function WikiPage() {
                 <p className="muted">내용 없음{canEdit && " — 편집을 눌러 작성하세요."}</p>
               )}
               {selectionPop && (
-                <button
-                  type="button"
-                  className="wiki-selection-pop"
-                  style={{ top: selectionPop.top, left: selectionPop.left }}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => createTaskFromWiki(selectionPop.text, "selection")}
+                <div className="wiki-selection-pop-group" style={{ top: selectionPop.top, left: selectionPop.left }}>
+                  <button
+                    type="button"
+                    className="wiki-selection-pop"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setInlineComposer({
+                        quote: selectionPop.text,
+                        top: Math.min(window.innerHeight - 220, selectionPop.top + 38),
+                        left: Math.min(window.innerWidth - 330, Math.max(12, selectionPop.left)),
+                        body: "",
+                      });
+                      setSelectionPop(null);
+                      window.getSelection()?.removeAllRanges();
+                    }}
+                  >
+                    💬 인라인 댓글
+                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className="wiki-selection-pop"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => createTaskFromWiki(selectionPop.text, "selection")}
+                    >
+                      + 일감 생성
+                    </button>
+                  )}
+                </div>
+              )}
+              {inlineComposer && (
+                <div
+                  className="wiki-inline-composer"
+                  style={{ top: inlineComposer.top, left: inlineComposer.left }}
+                  role="dialog"
+                  aria-label="인라인 댓글 작성"
                 >
-                  + 선택 텍스트로 일감 생성
-                </button>
+                  <div className="wiki-inline-composer-quote">“{inlineComposer.quote}”</div>
+                  <textarea
+                    autoFocus
+                    rows={3}
+                    value={inlineComposer.body}
+                    onChange={(e) => setInlineComposer({ ...inlineComposer, body: e.target.value })}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        void submitInlineComment();
+                      } else if (e.key === "Escape") {
+                        setInlineComposer(null);
+                      }
+                    }}
+                    placeholder="이 문구에 대한 리뷰 의견을 입력하세요 (⌘Enter 등록)"
+                  />
+                  <div className="wiki-inline-composer-foot">
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => setInlineComposer(null)}>
+                      취소
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={!inlineComposer.body.trim() || inlineBusy}
+                      onClick={submitInlineComment}
+                    >
+                      {inlineBusy ? "등록 중…" : "댓글 등록"}
+                    </button>
+                  </div>
+                </div>
               )}
               {(attachments.length > 0 || canCreate) && (
                 <section className="wiki-attachments">
@@ -900,8 +1144,16 @@ export function WikiPage() {
                 canEdit={canEdit}
                 canAdmin={canAdmin}
                 links={resolver}
-                onAdd={async (body) => {
-                  const created = await wikiApi.createComment(project.id, page.id, body);
+                focusedCommentId={focusedCommentId}
+                onFocusQuote={(commentId) => {
+                  setFocusedCommentId(commentId);
+                  mdWrapRef.current?.querySelector(`mark[data-comment-id="${commentId}"]`)?.scrollIntoView({
+                    behavior: "smooth",
+                    block: "center",
+                  });
+                }}
+                onAdd={async (body, quote) => {
+                  const created = await wikiApi.createComment(project.id, page.id, body, quote);
                   setComments((prev) => [...prev, created]);
                 }}
                 onUpdate={async (id, patch) => {
@@ -1241,6 +1493,21 @@ export function WikiPage() {
           onClose={() => setHistoryOpen(false)}
         />
       )}
+      <WikiTemplateModal
+        open={tplModalOpen}
+        projectId={project.id}
+        templates={customTemplates}
+        canCreate={canCreate}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        initialDraft={tplModalDraft}
+        onChanged={setCustomTemplates}
+        onUseTemplate={(tpl) => createFromCustomTemplate(tpl, page?.id ?? null)}
+        onClose={() => {
+          setTplModalOpen(false);
+          setTplModalDraft(null);
+        }}
+      />
     </div>
   );
 }

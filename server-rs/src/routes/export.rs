@@ -247,6 +247,9 @@ async fn import_page(
         updated_by: user.id,
         deleted_at: None,
         deleted_by: None,
+        verified_at: None,
+        verified_by: None,
+        verify_valid_days: None,
     };
     state.db.wiki_pages.create(&page)?;
     crate::services::events::publish_event(

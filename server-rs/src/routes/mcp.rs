@@ -1307,6 +1307,9 @@ fn dispatch_tool(state: &AppState, claims: &McpTokenClaims, name: &str, args: &V
                 updated_by: user.id.clone(),
                 deleted_at: None,
                 deleted_by: None,
+                verified_at: None,
+                verified_by: None,
+                verify_valid_days: None,
             };
             ctx.db()
                 .wiki_pages

@@ -396,6 +396,9 @@ mod tests {
             updated_at: now,
             deleted_at: None,
             deleted_by: None,
+            verified_at: None,
+            verified_by: None,
+            verify_valid_days: None,
         }
     }
 

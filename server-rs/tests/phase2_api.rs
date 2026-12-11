@@ -705,3 +705,151 @@ async fn attachments_and_wiki_export_import() {
     assert!(names.iter().any(|n| n == "wiki.html"));
     assert!(names.iter().any(|n| n.ends_with(".md")));
 }
+
+#[tokio::test]
+async fn wiki_inline_comments_verify_templates_and_project_insights() {
+    let app = TestApp::new();
+    let (tok, pid) = app.setup().await;
+
+    // 1. Create wiki page
+    let (st, page) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/wiki/pages"),
+            Some(&tok),
+            Some(json!({ "title": "API 설계서", "content": "응답 타임아웃은 20초로 제한합니다." })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let page_id = page["id"].as_str().unwrap();
+
+    // 2. Inline comment with quote
+    let (st, cmt) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/wiki/pages/{page_id}/comments"),
+            Some(&tok),
+            Some(json!({ "body": "30초로 늘리는 건 어떨까요?", "quote": "응답 타임아웃은 20초" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(cmt["quote"], "응답 타임아웃은 20초");
+
+    // 3. Verify page (valid 180d) & clear
+    let (st, verified) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/wiki/pages/{page_id}/verify"),
+            Some(&tok),
+            Some(json!({ "valid_days": 180 })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(verified["verified_at"].is_string());
+    assert_eq!(verified["verify_valid_days"], 180);
+
+    let (st, list_pages) = app
+        .req(Method::GET, &format!("/api/projects/{pid}/wiki/pages"), Some(&tok), None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list_pages[0]["verify_valid_days"], 180);
+
+    let (st, unverified) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/wiki/pages/{page_id}/verify"),
+            Some(&tok),
+            Some(json!({ "clear": true })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(unverified["verified_at"].is_null());
+
+    // 4. Custom Wiki Template CRUD
+    let (st, tpl) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/wiki/templates"),
+            Some(&tok),
+            Some(json!({
+                "name": "주간 배포 노트",
+                "description": "정기 배포 점검 템플릿",
+                "title_template": "배포 노트 {{date}}",
+                "content": "## 배포 항목\n- [ ] 점검",
+                "page_type": "reference",
+                "status": "draft",
+                "tags": ["deploy"]
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let tpl_id = tpl["id"].as_str().unwrap();
+
+    let (st, tpls) = app
+        .req(Method::GET, &format!("/api/projects/{pid}/wiki/templates"), Some(&tok), None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(tpls.as_array().unwrap().len(), 1);
+
+    let (st, updated_tpl) = app
+        .req(
+            Method::PATCH,
+            &format!("/api/projects/{pid}/wiki/templates/{tpl_id}"),
+            Some(&tok),
+            Some(json!({ "name": "릴리즈 배포 노트" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated_tpl["name"], "릴리즈 배포 노트");
+
+    let (st, _) = app
+        .req(
+            Method::DELETE,
+            &format!("/api/projects/{pid}/wiki/templates/{tpl_id}"),
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+
+    // 5. Project Flow Insights API
+    let (st, t1) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/tasks"),
+            Some(&tok),
+            Some(json!({ "title": "인사이트 집계 테스트", "stage": "todo", "estimate": 5 })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let tid = t1["id"].as_str().unwrap();
+
+    let (st, _) = app
+        .req(
+            Method::PATCH,
+            &format!("/api/projects/{pid}/tasks/{tid}"),
+            Some(&tok),
+            Some(json!({ "stage": "in_progress" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = app
+        .req(
+            Method::PATCH,
+            &format!("/api/projects/{pid}/tasks/{tid}"),
+            Some(&tok),
+            Some(json!({ "stage": "done" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, ins) = app
+        .req(Method::GET, &format!("/api/projects/{pid}/insights?days=30"), Some(&tok), None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ins["summary"]["completed_in_window"], 1);
+    assert_eq!(ins["stage_bottlenecks"].as_array().unwrap().len(), 5);
+    assert!(ins["weekly_throughput"].as_array().unwrap().len() >= 4);
+    assert_eq!(ins["workload"].as_array().unwrap().len(), 1);
+}

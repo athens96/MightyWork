@@ -6,15 +6,11 @@ import { Avatar } from "../../components/Avatar";
 import { RefreshButton } from "../../components/RefreshButton";
 import type { SSEStatus } from "../../lib/sse";
 import { timeAgo } from "../../lib/time";
+import { getWikiVerifyState, isWikiPageStale } from "../../lib/wikiHealth";
 import type { PageStatus, PageType, User, WikiPageSummary } from "../../types";
 import { PAGE_STATUS_LABEL, PAGE_STATUS_TONE, PAGE_TYPE_LABEL } from "./pageProps";
 
-const STALE_MS = 90 * 24 * 60 * 60 * 1000;
-type HealthFilter = "" | "stale" | "orphan" | "broken";
-
-function isStalePage(p: WikiPageSummary, nowMs: number): boolean {
-  return p.status !== "deprecated" && nowMs - Date.parse(p.updated_at) >= STALE_MS;
-}
+type HealthFilter = "" | "stale" | "orphan" | "broken" | "verified";
 
 /**
  * 위키 문서 목록 — Properties(타입·상태·담당자·태그) + 문서 건강 점검(방치·고아·깨진 링크).
@@ -56,7 +52,8 @@ export function WikiIndex({
   };
 
   const nowMs = Date.now();
-  const staleCount = useMemo(() => pages.filter((p) => isStalePage(p, nowMs)).length, [pages, nowMs]);
+  const staleCount = useMemo(() => pages.filter((p) => isWikiPageStale(p, nowMs)).length, [pages, nowMs]);
+  const verifiedCount = useMemo(() => pages.filter((p) => getWikiVerifyState(p, nowMs).status === "verified").length, [pages, nowMs]);
   const orphanCount = useMemo(() => pages.filter((p) => (p.backlink_count ?? 0) === 0).length, [pages]);
   const brokenCount = useMemo(() => pages.filter((p) => (p.broken_link_count ?? 0) > 0).length, [pages]);
 
@@ -71,7 +68,8 @@ export function WikiIndex({
         (!f.tag || p.tags.some((t) => t.toLowerCase() === f.tag.toLowerCase())) &&
         (!f.q || [p.title, ...p.aliases].some((n) => n.toLowerCase().includes(f.q.toLowerCase()))) &&
         (!f.health ||
-          (f.health === "stale" && isStalePage(p, nowMs)) ||
+          (f.health === "stale" && isWikiPageStale(p, nowMs)) ||
+          (f.health === "verified" && getWikiVerifyState(p, nowMs).status === "verified") ||
           (f.health === "orphan" && (p.backlink_count ?? 0) === 0) ||
           (f.health === "broken" && (p.broken_link_count ?? 0) > 0)),
     )
@@ -170,9 +168,18 @@ export function WikiIndex({
             className={`btn btn-sm ${f.health === "stale" ? "btn-primary" : "btn-ghost"}`}
             aria-pressed={f.health === "stale"}
             onClick={() => set("health", f.health === "stale" ? "" : "stale")}
-            title="90일 이상 수정되지 않은 활성 문서"
+            title="검증 만료 또는 90일 이상 수정·검증되지 않은 활성 문서"
           >
-            방치 90일+ <span className={`pill ${staleCount > 0 ? "tone-wait" : ""}`}>{staleCount}</span>
+            갱신 필요 <span className={`pill ${staleCount > 0 ? "tone-wait" : ""}`}>{staleCount}</span>
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${f.health === "verified" ? "btn-primary" : "btn-ghost"}`}
+            aria-pressed={f.health === "verified"}
+            onClick={() => set("health", f.health === "verified" ? "" : "verified")}
+            title="유효 기간 내 최신 문서로 검증 완료된 문서"
+          >
+            ✓ 검증됨 <span className={`pill ${verifiedCount > 0 ? "tone-done" : ""}`}>{verifiedCount}</span>
           </button>
           <button
             type="button"
@@ -202,6 +209,8 @@ export function WikiIndex({
           <tbody>
             {rows.map((p) => {
               const owner = p.owner_id ? usersById.get(p.owner_id) : undefined;
+              const verifyState = getWikiVerifyState(p, nowMs);
+              const stale = isWikiPageStale(p, nowMs);
               return (
                 <tr key={p.id} className={p.status === "deprecated" ? "is-deprecated" : ""}>
                   <td>
@@ -209,14 +218,23 @@ export function WikiIndex({
                       {p.title}
                     </Link>
                     {p.aliases.length > 0 && <span className="muted index-alias"> · {p.aliases.join(", ")}</span>}
+                    {verifyState.status === "verified" && (
+                      <span className="pill tone-done" style={{ marginLeft: 6 }} title={`검증 유효 기간 ${verifyState.daysLeft}일 남음`}>
+                        ✓ 검증됨
+                      </span>
+                    )}
                     {(p.broken_link_count ?? 0) > 0 && (
                       <span className="pill tone-err" style={{ marginLeft: 6 }} title="존재하지 않는 [[위키 링크]] 포함">
                         깨진 링크 {p.broken_link_count}
                       </span>
                     )}
-                    {isStalePage(p, nowMs) && (
-                      <span className="pill tone-wait" style={{ marginLeft: 6 }} title="90일 이상 수정되지 않음">
-                        방치 90일+
+                    {stale && (
+                      <span
+                        className="pill tone-wait"
+                        style={{ marginLeft: 6 }}
+                        title={verifyState.status === "expired" ? "문서 검증 유효 기간이 만료되었습니다" : "90일 이상 수정·검증되지 않음"}
+                      >
+                        {verifyState.status === "expired" ? "검증 만료" : "방치 90일+"}
                       </span>
                     )}
                   </td>

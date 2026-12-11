@@ -3414,3 +3414,480 @@ body.mw-focus-mode .project-head {
   height: 24px;
   font-size: 16px;
 }
+
+/* ==========================================================================
+   MW-47: 위키 인라인 댓글 하이라이트 · 문서 검증(Verified) · 커스텀 위키 템플릿
+   ========================================================================== */
+.wiki-selection-pop-group {
+  position: fixed;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wiki-selection-pop-group .wiki-selection-pop {
+  position: static;
+}
+.wiki-inline-composer {
+  position: fixed;
+  z-index: 1095;
+  width: 320px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 10px;
+  box-shadow: 0 12px 32px rgb(var(--shadow-color) / 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+[data-theme="dark"] .wiki-inline-composer {
+  background: var(--card-raised);
+}
+.wiki-inline-composer-quote {
+  font-size: 12px;
+  color: var(--ink2);
+  border-left: 3px solid var(--wait);
+  background: var(--wait-soft);
+  padding: 5px 8px;
+  border-radius: 0 6px 6px 0;
+  line-height: 1.45;
+  max-height: 64px;
+  overflow: hidden;
+}
+.wiki-inline-composer textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 9px;
+  background: var(--page);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-family: var(--font-body);
+}
+.wiki-inline-composer-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+mark.wiki-inline-hl {
+  background: color-mix(in srgb, var(--wait) 28%, transparent);
+  color: inherit;
+  border-bottom: 2px solid var(--wait);
+  border-radius: 2px;
+  padding: 0 2px;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+mark.wiki-inline-hl:hover,
+mark.wiki-inline-hl.is-active {
+  background: color-mix(in srgb, var(--wait) 48%, transparent);
+}
+.wiki-comment-quote {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-left: 3px solid var(--wait);
+  background: var(--wait-soft);
+  color: var(--ink2);
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 5px 9px;
+  border-radius: 0 6px 6px 0;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.wiki-comment-quote:hover {
+  color: var(--ink);
+  filter: brightness(0.98);
+}
+.tl-comment.is-focused .bubble {
+  outline: 2px solid var(--wait);
+  outline-offset: 2px;
+}
+.btn-verified {
+  border-color: var(--done) !important;
+  background: var(--done-soft) !important;
+  color: var(--done-text) !important;
+}
+.btn-verify-expired {
+  border-color: var(--wait) !important;
+  background: var(--wait-soft) !important;
+  color: var(--wait-text) !important;
+}
+.wiki-verify-menu {
+  min-width: 195px;
+}
+.wiki-tpl-section {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink3);
+  padding: 5px 10px 3px;
+}
+.wiki-tpl-modal {
+  width: min(860px, 94vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  gap: 12px;
+}
+.wiki-tpl-modal-body {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 14px;
+  min-height: 0;
+  overflow: auto;
+}
+.wiki-tpl-sidebar {
+  border-right: 1px solid var(--line);
+  padding-right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wiki-tpl-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.wiki-tpl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wiki-tpl-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 6px;
+  background: var(--page);
+}
+.wiki-tpl-row.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.wiki-tpl-row-main {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.wiki-tpl-row-main strong,
+.wiki-tpl-row-main span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wiki-tpl-row-main span {
+  font-size: 11px;
+}
+.wiki-tpl-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.wiki-tpl-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wiki-tpl-form-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.wiki-tpl-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.wiki-tpl-props {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.wiki-tpl-props label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink2);
+}
+.wiki-tpl-form textarea {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+/* ==========================================================================
+   MW-48: 흐름 인사이트 대시보드 (Cycle/Lead Time · 병목 · Velocity · Workload)
+   ========================================================================== */
+.insights-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.insights-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.insights-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+.insights-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+.insights-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.insights-kpi {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.insights-kpi-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+.insights-kpi-val {
+  font-size: 24px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  line-height: 1.2;
+}
+.insights-kpi-hint {
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.insights-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.insights-card {
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.insights-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.insights-card-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+.bottleneck-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bottleneck-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.bottleneck-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.bottleneck-track {
+  height: 9px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+}
+.bottleneck-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.bottleneck-fill.is-bottleneck {
+  background: var(--wait);
+}
+.bottleneck-fill.tone-agent {
+  background: var(--agent);
+}
+.bottleneck-fill.tone-task {
+  background: var(--task);
+}
+.bottleneck-fill.tone-stop {
+  background: var(--stop);
+}
+.text-err {
+  color: var(--err-text);
+  font-weight: 600;
+}
+.insights-svg-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.insights-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.ins-bar-created {
+  fill: var(--line-strong);
+  opacity: 0.72;
+}
+.ins-bar-done {
+  fill: var(--done);
+}
+.ins-bar-val {
+  font-size: 10px;
+  font-weight: 650;
+  fill: var(--ink2);
+}
+.insights-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--ink2);
+}
+.legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.legend-dot.is-created {
+  background: var(--line-strong);
+}
+.legend-dot.is-done {
+  background: var(--done);
+}
+.legend-dot.is-run {
+  background: var(--run);
+}
+.legend-dot.is-review {
+  background: var(--agent);
+}
+.legend-dot.is-todo {
+  background: var(--stop);
+}
+.workload-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.workload-row {
+  display: grid;
+  grid-template-columns: 180px 1fr 180px;
+  align-items: center;
+  gap: 12px;
+}
+.workload-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.workload-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+}
+.workload-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workload-bar {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+  display: flex;
+}
+.wl-seg {
+  height: 100%;
+}
+.wl-seg.is-run {
+  background: var(--run);
+}
+.wl-seg.is-review {
+  background: var(--agent);
+}
+.wl-seg.is-todo {
+  background: var(--stop);
+  opacity: 0.65;
+}
+.workload-nums {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 12px;
+}
+@media (max-width: 960px) {
+  .insights-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .insights-charts-grid {
+    grid-template-columns: 1fr;
+  }
+  .wiki-tpl-modal-body {
+    grid-template-columns: 1fr;
+  }
+  .wiki-tpl-sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    padding-right: 0;
+    padding-bottom: 10px;
+  }
+}
+@media (max-width: 640px) {
+  .workload-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .workload-nums {
+    justify-content: flex-start;
+  }
+}

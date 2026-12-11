@@ -16,13 +16,15 @@ interface Props {
   canEdit: boolean;
   canAdmin: boolean;
   links?: LinkResolver;
-  onAdd: (body: string) => Promise<void>;
+  focusedCommentId?: string | null;
+  onFocusQuote?: (commentId: string) => void;
+  onAdd: (body: string, quote?: string) => Promise<void>;
   onUpdate: (id: string, patch: { body?: string; resolved?: boolean }) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
   onToggleReaction?: (id: string, emoji: string) => Promise<void>;
 }
 
-/** 위키 페이지 하단 토론 댓글 (해결/재오픈 토글 · 이모지 리액션 · @멘션 · [[위키]] 지원) */
+/** 위키 페이지 하단 토론 댓글 (인라인 문구 인용 · 해결/재오픈 토글 · 이모지 리액션 · @멘션 · [[위키]] 지원) */
 export function WikiComments({
   comments,
   users,
@@ -32,12 +34,14 @@ export function WikiComments({
   canEdit,
   canAdmin,
   links,
+  focusedCommentId,
+  onFocusQuote,
   onAdd,
   onUpdate,
   onRemove,
   onToggleReaction,
 }: Props) {
-  const [filter, setFilter] = useState<"open" | "all">("open");
+  const [filter, setFilter] = useState<"open" | "inline" | "all">("open");
   const [draft, setDraft] = useState("");
   const [cursor, setCursor] = useState(0);
   const [sending, setSending] = useState(false);
@@ -49,7 +53,13 @@ export function WikiComments({
   const nameOf = (id: string | null) => userOf(id)?.name || userOf(id)?.email || "알 수 없음";
 
   const openCount = comments.filter((c) => !c.resolved).length;
-  const visible = filter === "all" ? comments : comments.filter((c) => !c.resolved);
+  const inlineOpenCount = comments.filter((c) => !c.resolved && Boolean(c.quote)).length;
+  const visible =
+    filter === "all"
+      ? comments
+      : filter === "inline"
+        ? comments.filter((c) => Boolean(c.quote))
+        : comments.filter((c) => !c.resolved);
 
   const submit = async () => {
     if (!draft.trim() || sending) return;
@@ -81,6 +91,11 @@ export function WikiComments({
             <button type="button" aria-pressed={filter === "open"} onClick={() => setFilter("open")}>
               열림 {openCount}
             </button>
+            {inlineOpenCount > 0 && (
+              <button type="button" aria-pressed={filter === "inline"} onClick={() => setFilter("inline")}>
+                인라인 {inlineOpenCount}
+              </button>
+            )}
             <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
               전체 {comments.length}
             </button>
@@ -101,11 +116,16 @@ export function WikiComments({
             const canResolve = isMine || canEdit;
             const canDelete = isMine || canAdmin;
             return (
-              <li key={c.id} className={`tl-comment${c.resolved ? " is-resolved" : ""}`}>
+              <li
+                key={c.id}
+                id={`wiki-comment-${c.id}`}
+                className={`tl-comment${c.resolved ? " is-resolved" : ""}${focusedCommentId === c.id ? " is-focused" : ""}`}
+              >
                 <Avatar user={userOf(c.author_id)} size={24} />
                 <div className="bubble">
                   <div className="bubble-head">
                     <strong>{nameOf(c.author_id)}</strong>
+                    {c.quote && <span className="pill tone-wait">인라인</span>}
                     {c.resolved && (
                       <span className="pill tone-done" title={c.resolved_by ? `${nameOf(c.resolved_by)} 해결` : "해결됨"}>
                         해결됨
@@ -174,6 +194,16 @@ export function WikiComments({
                     </div>
                   ) : (
                     <>
+                      {c.quote && (
+                        <button
+                          type="button"
+                          className="wiki-comment-quote"
+                          title="본문 하이라이트 위치로 이동"
+                          onClick={() => onFocusQuote?.(c.id)}
+                        >
+                          “{c.quote}”
+                        </button>
+                      )}
                       <Markdown className="bubble-body" links={links}>
                         {c.body}
                       </Markdown>

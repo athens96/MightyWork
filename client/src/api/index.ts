@@ -6,6 +6,9 @@ import type {
   AuditLog,
   Comment,
   ConsentRequest,
+  CustomWikiTemplate,
+  CustomWikiTemplateCreate,
+  CustomWikiTemplateUpdate,
   Cycle,
   CycleCompleteResult,
   CycleCreate,
@@ -37,6 +40,7 @@ import type {
   Project,
   ProjectCreate,
   ProjectGraph,
+  ProjectInsights,
   ProjectUpdate,
   ProjectWebhook,
   QAResponse,
@@ -167,6 +171,10 @@ export const releasesApi = {
     ),
 };
 
+export const insightsApi = {
+  get: (projectId: string, days = 30) => http.get<ProjectInsights>(`/projects/${projectId}/insights?days=${days}`),
+};
+
 export const templatesApi = {
   list: (projectId: string) => http.get<TaskTemplate[]>(`/projects/${projectId}/task-templates`),
   create: (projectId: string, body: TaskTemplateCreate) => http.post<TaskTemplate>(`/projects/${projectId}/task-templates`, body),
@@ -270,14 +278,23 @@ export const wikiApi = {
     http.post<WikiPage>(`/projects/${projectId}/wiki/pages/${id}/revisions/${revId}/restore`),
   listComments: (projectId: string, id: string) =>
     http.get<WikiComment[]>(`/projects/${projectId}/wiki/pages/${id}/comments`),
-  createComment: (projectId: string, id: string, body: string) =>
-    http.post<WikiComment>(`/projects/${projectId}/wiki/pages/${id}/comments`, { body }),
+  createComment: (projectId: string, id: string, body: string, quote?: string) =>
+    http.post<WikiComment>(`/projects/${projectId}/wiki/pages/${id}/comments`, quote ? { body, quote } : { body }),
   updateComment: (projectId: string, id: string, commentId: string, body: { body?: string; resolved?: boolean }) =>
     http.patch<WikiComment>(`/projects/${projectId}/wiki/pages/${id}/comments/${commentId}`, body),
   deleteComment: (projectId: string, id: string, commentId: string) =>
     http.delete(`/projects/${projectId}/wiki/pages/${id}/comments/${commentId}`),
   toggleCommentReaction: (projectId: string, id: string, commentId: string, emoji: string) =>
     http.post<WikiComment>(`/projects/${projectId}/wiki/pages/${id}/comments/${commentId}/reactions`, { emoji }),
+  verify: (projectId: string, id: string, body: { valid_days?: number; clear?: boolean }) =>
+    http.post<WikiPage>(`/projects/${projectId}/wiki/pages/${id}/verify`, body),
+  listTemplates: (projectId: string) => http.get<CustomWikiTemplate[]>(`/projects/${projectId}/wiki/templates`),
+  createTemplate: (projectId: string, body: CustomWikiTemplateCreate) =>
+    http.post<CustomWikiTemplate>(`/projects/${projectId}/wiki/templates`, body),
+  updateTemplate: (projectId: string, templateId: string, body: CustomWikiTemplateUpdate) =>
+    http.patch<CustomWikiTemplate>(`/projects/${projectId}/wiki/templates/${templateId}`, body),
+  deleteTemplate: (projectId: string, templateId: string) =>
+    http.delete(`/projects/${projectId}/wiki/templates/${templateId}`),
   links: (projectId: string, id: string) => http.get<PageLinks>(`/projects/${projectId}/wiki/pages/${id}/links`),
   export: (projectId: string, id: string, opts: { format: ExportFormat; children?: boolean; preset?: string; print?: boolean }) => {
     const qs = new URLSearchParams({ format: opts.format });

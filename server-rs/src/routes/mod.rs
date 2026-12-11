@@ -6,6 +6,7 @@ pub mod deps;
 pub mod events;
 pub mod export;
 pub mod github;
+pub mod insights;
 pub mod knowledge;
 pub mod knowledge_base;
 pub mod mcp;
