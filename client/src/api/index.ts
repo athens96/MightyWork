@@ -4,6 +4,10 @@ export type ExportFormat = "md" | "html" | "docx" | "hwpx" | "hwp";
 import type {
   Attachment,
   AuditLog,
+  AutomationLog,
+  AutomationRule,
+  AutomationRuleCreate,
+  AutomationRuleUpdate,
   Comment,
   ConsentRequest,
   CustomWikiTemplate,
@@ -45,6 +49,9 @@ import type {
   ProjectWebhook,
   PublicWikiPage,
   QAResponse,
+  RecurringTaskCreate,
+  RecurringTaskRule,
+  RecurringTaskUpdate,
   RelationKind,
   ReleaseChangelogResponse,
   ReleaseListResponse,
@@ -176,6 +183,26 @@ export const releasesApi = {
 
 export const insightsApi = {
   get: (projectId: string, days = 30) => http.get<ProjectInsights>(`/projects/${projectId}/insights?days=${days}`),
+};
+
+export const automationApi = {
+  listRecurring: (projectId: string) => http.get<RecurringTaskRule[]>(`/projects/${projectId}/recurring-tasks`),
+  createRecurring: (projectId: string, body: RecurringTaskCreate) =>
+    http.post<RecurringTaskRule>(`/projects/${projectId}/recurring-tasks`, body),
+  updateRecurring: (projectId: string, ruleId: string, body: RecurringTaskUpdate) =>
+    http.patch<RecurringTaskRule>(`/projects/${projectId}/recurring-tasks/${ruleId}`, body),
+  removeRecurring: (projectId: string, ruleId: string) =>
+    http.delete(`/projects/${projectId}/recurring-tasks/${ruleId}`),
+  runRecurringNow: (projectId: string, ruleId: string) =>
+    http.post<Task>(`/projects/${projectId}/recurring-tasks/${ruleId}/run-now`),
+  listRules: (projectId: string) => http.get<AutomationRule[]>(`/projects/${projectId}/automations`),
+  createRule: (projectId: string, body: AutomationRuleCreate) =>
+    http.post<AutomationRule>(`/projects/${projectId}/automations`, body),
+  updateRule: (projectId: string, ruleId: string, body: AutomationRuleUpdate) =>
+    http.patch<AutomationRule>(`/projects/${projectId}/automations/${ruleId}`, body),
+  removeRule: (projectId: string, ruleId: string) =>
+    http.delete(`/projects/${projectId}/automations/${ruleId}`),
+  logs: (projectId: string) => http.get<AutomationLog[]>(`/projects/${projectId}/automation-logs`),
 };
 
 export const templatesApi = {

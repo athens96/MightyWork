@@ -18,6 +18,7 @@ import type {
   WebhookDelivery,
   WebhookPreset,
 } from "../../types";
+import { AutomationPanel } from "./AutomationPanel";
 import { useCurrentProject } from "./ProjectLayout";
 import { useProjects } from "./ProjectsContext";
 
@@ -42,6 +43,7 @@ export function MembersPage() {
   const { reload: reloadProjects } = useProjects();
   const { user: me } = useAuth();
   const isAdmin = can(project, "admin");
+  const canEdit = can(project, "edit");
   const [members, setMembers] = useState<Member[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [logFilter, setLogFilter] = useState("");
@@ -65,7 +67,7 @@ export function MembersPage() {
   const [whTriggerStages, setWhTriggerStages] = useState("");
   const [whLogsId, setWhLogsId] = useState<string | null>(null);
   const [whLogs, setWhLogs] = useState<WebhookDelivery[]>([]);
-  const [tab, setTab] = useState<"members" | "integrations" | "audit">("members");
+  const [tab, setTab] = useState<"members" | "integrations" | "automation" | "audit">("members");
   const [email, setEmail] = useState("");
   const [preset, setPreset] = useState(1);
   const [sendInvite, setSendInvite] = useState(true);
@@ -308,18 +310,25 @@ export function MembersPage() {
 
   return (
     <div className="members">
-      {isAdmin && (
+      {(isAdmin || canEdit) && (
         <div className="kb-bar">
           <div className="segment">
             <button aria-pressed={tab === "members"} onClick={() => setTab("members")}>
               멤버 · 권한 ({members.length})
             </button>
-            <button aria-pressed={tab === "integrations"} onClick={() => setTab("integrations")}>
-              연동 · 설정
+            <button aria-pressed={tab === "automation"} onClick={() => setTab("automation")}>
+              자동화 · 반복
             </button>
-            <button aria-pressed={tab === "audit"} onClick={() => setTab("audit")}>
-              감사 로그
-            </button>
+            {isAdmin && (
+              <>
+                <button aria-pressed={tab === "integrations"} onClick={() => setTab("integrations")}>
+                  연동 · 설정
+                </button>
+                <button aria-pressed={tab === "audit"} onClick={() => setTab("audit")}>
+                  감사 로그
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -414,6 +423,8 @@ export function MembersPage() {
             ))}
           </div>
         </>
+      ) : tab === "automation" ? (
+        <AutomationPanel projectId={project.id} projectKey={project.key} members={members} canEdit={canEdit} />
       ) : tab === "integrations" ? (
         <div className="kb-section">
           {notice && <p className="alert tone-done">{notice}</p>}

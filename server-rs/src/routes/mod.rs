@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod auth;
+pub mod automation;
 pub mod comments;
 pub mod cycles;
 pub mod deps;

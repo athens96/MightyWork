@@ -122,6 +122,7 @@ pub fn create_app(state: AppState) -> Router {
         .merge(routes::knowledge_base::router())
         .merge(routes::cycles::router())
         .merge(routes::insights::router())
+        .merge(routes::automation::router())
         .merge(routes::milestones::router())
         .merge(routes::releases::router())
         .merge(routes::triage::router())

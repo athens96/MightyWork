@@ -542,7 +542,7 @@ async fn create_task(
         .allocate_task_number(&access.project.id)?
         .ok_or_else(|| ApiError::not_found("Project not found"))?;
     let now = utcnow();
-    let task = Task {
+    let mut task = Task {
         id: new_id(),
         created_at: now,
         updated_at: now,
@@ -628,6 +628,13 @@ async fn create_task(
         ),
         format!("{}{}", state.settings.app_url.trim_end_matches('/'), link),
         Some(json!({ "task_id": task.id, "key": key, "stage": task.stage.as_str(), "tags": task.tags })),
+    );
+    crate::services::automation::evaluate_automations_on_task_created(
+        &state.db,
+        &state.events,
+        &access.project,
+        &mut task,
+        &user.id,
     );
     Ok((
         StatusCode::CREATED,
@@ -983,6 +990,14 @@ async fn update_task(
             })),
         );
     }
+    crate::services::automation::evaluate_automations_on_task_updated(
+        &state.db,
+        &state.events,
+        &access.project,
+        &task,
+        &mut updated,
+        &user.id,
+    );
     Ok(Json(build_task_read(&state.db, updated, None, None, None)?))
 }
 

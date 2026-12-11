@@ -997,3 +997,157 @@ async fn wiki_share_and_vault_import() {
     assert!(titles.contains(&"Guides"));
     assert!(titles.contains(&"Deploy"));
 }
+
+#[tokio::test]
+async fn recurring_tasks_and_automation_rules() {
+    let app = TestApp::new();
+    let (tok, pid) = app.setup().await;
+
+    // 1. Create a recurring task rule and trigger run-now
+    let (st, rec) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/recurring-tasks"),
+            Some(&tok),
+            Some(json!({
+                "name": "주간 배포 점검",
+                "title_template": "주간 점검 {{date}}",
+                "frequency": "weekly",
+                "interval": 1,
+                "day_of_week": 0,
+                "stage": "todo",
+                "priority": "high",
+                "tags": ["ops"],
+                "checklist": ["백업 확인", "모니터링 확인"]
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let rec_id = rec["id"].as_str().unwrap();
+
+    let (st, spawned) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/recurring-tasks/{rec_id}/run-now"),
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert!(spawned["title"].as_str().unwrap().starts_with("주간 점검 20"));
+    assert_eq!(spawned["checklist"].as_array().unwrap().len(), 2);
+
+    // 2. If-Then automation: task_created_urgent -> add_tag "escalated"
+    let (st, _) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/automations"),
+            Some(&tok),
+            Some(json!({
+                "name": "긴급 일감 에스컬레이션",
+                "trigger": "task_created_urgent",
+                "action": "add_tag",
+                "action_value": "escalated"
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, urgent_task) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/tasks"),
+            Some(&tok),
+            Some(json!({ "title": "장애 긴급 대응", "priority": "urgent" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert!(urgent_task["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t == "escalated"));
+
+    // 3. If-Then automation: all_subtasks_done -> move parent to review
+    let (st, _) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/automations"),
+            Some(&tok),
+            Some(json!({
+                "name": "하위 완료 시 상위 리뷰",
+                "trigger": "all_subtasks_done",
+                "action": "move_stage",
+                "action_value": "review"
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, parent) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/tasks"),
+            Some(&tok),
+            Some(json!({ "title": "상위 기능", "stage": "in_progress" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let parent_id = parent["id"].as_str().unwrap();
+
+    let (st, sub1) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/tasks"),
+            Some(&tok),
+            Some(json!({ "title": "하위 1", "parent_id": parent_id, "stage": "done" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(sub1["stage"], "done");
+
+    let (st, sub2) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/tasks"),
+            Some(&tok),
+            Some(json!({ "title": "하위 2", "parent_id": parent_id, "stage": "in_progress" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let sub2_id = sub2["id"].as_str().unwrap();
+
+    // Completing last subtask auto-moves parent to review!
+    let (st, _) = app
+        .req(
+            Method::PATCH,
+            &format!("/api/projects/{pid}/tasks/{sub2_id}"),
+            Some(&tok),
+            Some(json!({ "stage": "done" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, refreshed_parent) = app
+        .req(
+            Method::GET,
+            &format!("/api/projects/{pid}/tasks/{parent_id}"),
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(refreshed_parent["stage"], "review");
+
+    // 4. Execution logs contain recurring + urgent + all_subtasks_done entries
+    let (st, logs) = app
+        .req(
+            Method::GET,
+            &format!("/api/projects/{pid}/automation-logs"),
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(logs.as_array().unwrap().len(), 3);
+}

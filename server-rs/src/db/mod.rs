@@ -7,11 +7,12 @@ use serde_json::Value;
 
 use crate::db::sqlite::{SqliteEngine, SqliteRepo};
 use crate::models::{
-    Attachment, AuditLog, Comment, Cycle, GitHubIntegration, GitHubLink, GlossaryTerm,
-    KnowledgeEntity, KnowledgeRelation, Milestone, Notification, OAuthClient, OAuthGrant, Project,
-    ProjectIntake, ProjectMember, ProjectPipeline, ProjectWebhook, RefreshToken, SavedView, Task,
-    TaskActivity, TaskLink, TaskTemplate, User, WebhookDelivery, WikiComment, WikiPage,
-    WikiRevision, WikiShareLink, WikiTemplate,
+    Attachment, AuditLog, AutomationLog, AutomationRule, Comment, Cycle, GitHubIntegration,
+    GitHubLink, GlossaryTerm, KnowledgeEntity, KnowledgeRelation, Milestone, Notification,
+    OAuthClient, OAuthGrant, Project, ProjectIntake, ProjectMember, ProjectPipeline,
+    ProjectWebhook, RecurringTaskRule, RefreshToken, SavedView, Task, TaskActivity, TaskLink,
+    TaskTemplate, User, WebhookDelivery, WikiComment, WikiPage, WikiRevision, WikiShareLink,
+    WikiTemplate,
 };
 
 pub const PROJECT_SCOPED_TABLES: &[&str] = &[
@@ -41,6 +42,9 @@ pub const PROJECT_SCOPED_TABLES: &[&str] = &[
     "project_webhooks",
     "webhook_deliveries",
     "project_intakes",
+    "recurring_task_rules",
+    "automation_rules",
+    "automation_logs",
 ];
 
 #[derive(Clone)]
@@ -75,6 +79,9 @@ pub struct Database {
     pub project_webhooks: SqliteRepo<ProjectWebhook>,
     pub webhook_deliveries: SqliteRepo<WebhookDelivery>,
     pub project_intakes: SqliteRepo<ProjectIntake>,
+    pub recurring_task_rules: SqliteRepo<RecurringTaskRule>,
+    pub automation_rules: SqliteRepo<AutomationRule>,
+    pub automation_logs: SqliteRepo<AutomationLog>,
     pub oauth_clients: SqliteRepo<OAuthClient>,
     pub oauth_grants: SqliteRepo<OAuthGrant>,
     pub refresh_tokens: SqliteRepo<RefreshToken>,
@@ -114,6 +121,9 @@ impl Database {
             project_webhooks: SqliteRepo::new(engine.clone(), "project_webhooks")?,
             webhook_deliveries: SqliteRepo::new(engine.clone(), "webhook_deliveries")?,
             project_intakes: SqliteRepo::new(engine.clone(), "project_intakes")?,
+            recurring_task_rules: SqliteRepo::new(engine.clone(), "recurring_task_rules")?,
+            automation_rules: SqliteRepo::new(engine.clone(), "automation_rules")?,
+            automation_logs: SqliteRepo::new(engine.clone(), "automation_logs")?,
             oauth_clients: SqliteRepo::new(engine.clone(), "oauth_clients")?,
             oauth_grants: SqliteRepo::new(engine.clone(), "oauth_grants")?,
             refresh_tokens: SqliteRepo::new(engine.clone(), "refresh_tokens")?,

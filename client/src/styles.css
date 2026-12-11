@@ -4053,3 +4053,30 @@ mark.wiki-inline-hl.is-active {
   border-radius: 2px;
   padding: 0 1px;
 }
+
+/* ---------------------------------------------------------------- MW-50: 반복 일감 · 자동화 폼 */
+.auto-form {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.auto-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 14px;
+}
+.auto-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.auto-grid input,
+.auto-grid select {
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+}

@@ -288,8 +288,8 @@ export function WikiPage() {
   };
 
   const copyShareUrl = async () => {
-    if (!shareConfig?.share_path) return;
-    const fullUrl = `${window.location.origin}${shareConfig.share_path}`;
+    if (!shareConfig?.token) return;
+    const fullUrl = `${window.location.origin}/share/wiki/${shareConfig.token}`;
     try {
       await navigator.clipboard.writeText(fullUrl);
       setShareCopied(true);
@@ -930,12 +930,12 @@ export function WikiPage() {
                               <option value={90}>90일</option>
                             </select>
                           </div>
-                          {shareConfig?.enabled && shareConfig.share_path && (
+                          {shareConfig?.enabled && shareConfig.token && (
                             <>
                               <input
                                 className="wiki-share-url"
                                 readOnly
-                                value={`${window.location.origin}${shareConfig.share_path}`}
+                                value={`${window.location.origin}/share/wiki/${shareConfig.token}`}
                                 onFocus={(e) => e.currentTarget.select()}
                               />
                               {shareConfig.expires_at && (

@@ -1,5 +1,6 @@
 pub mod access;
 pub mod audit;
+pub mod automation;
 pub mod events;
 pub mod export;
 pub mod graph;

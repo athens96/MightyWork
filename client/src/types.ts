@@ -796,7 +796,7 @@ export interface ProjectInsights {
 export interface WikiShareConfig {
   enabled: boolean;
   token: string;
-  share_path: string;
+  share_url: string;
   expires_at: string | null;
 }
 
@@ -817,4 +817,98 @@ export interface PublicWikiPage {
 export interface VaultImportResult {
   created_count: number;
   pages: WikiPageSummary[];
+}
+
+// ---------------------------------------------------------------- MW-50: 반복 일감 · 경량 If-Then 자동화
+
+export type RecurringFrequency = "daily" | "weekly" | "monthly";
+
+export interface RecurringTaskRule {
+  id: string;
+  project_id: string;
+  name: string;
+  title_template: string;
+  description: string;
+  stage: PipelineStage;
+  priority: Priority;
+  assignee_id: string | null;
+  tags: string[];
+  checklist: string[];
+  frequency: RecurringFrequency;
+  interval: number;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  next_run_date: string;
+  enabled: boolean;
+  run_count: number;
+  last_run_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecurringTaskCreate {
+  name: string;
+  title_template: string;
+  description?: string;
+  stage?: PipelineStage;
+  priority?: Priority;
+  assignee_id?: string | null;
+  tags?: string[];
+  checklist?: string[];
+  frequency: RecurringFrequency;
+  interval?: number;
+  day_of_week?: number | null;
+  day_of_month?: number | null;
+  next_run_date?: string;
+  enabled?: boolean;
+}
+
+export type RecurringTaskUpdate = Partial<RecurringTaskCreate>;
+
+export type AutomationTrigger =
+  | "all_subtasks_done"
+  | "task_created_urgent"
+  | "task_stage_changed"
+  | "task_tag_added";
+
+export type AutomationAction = "move_stage" | "assign_user" | "add_tag" | "set_priority";
+
+export interface AutomationRule {
+  id: string;
+  project_id: string;
+  name: string;
+  enabled: boolean;
+  trigger: AutomationTrigger;
+  trigger_value: string | null;
+  action: AutomationAction;
+  action_value: string;
+  run_count: number;
+  last_run_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutomationRuleCreate {
+  name: string;
+  enabled?: boolean;
+  trigger: AutomationTrigger;
+  trigger_value?: string | null;
+  action: AutomationAction;
+  action_value: string;
+}
+
+export type AutomationRuleUpdate = Partial<AutomationRuleCreate>;
+
+export interface AutomationLog {
+  id: string;
+  project_id: string;
+  rule_id: string;
+  rule_name: string;
+  rule_kind: "recurring" | "automation";
+  task_id: string;
+  task_key: string;
+  summary: string;
+  created_at: string;
 }

@@ -1155,3 +1155,227 @@ pub fn clean_version(v: Option<String>) -> Option<String> {
         }
     })
 }
+
+// ---------------------------------------------------------------- MW-50: 반복 일감(Recurring Tasks) · 경량 If-Then 자동화 규칙
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecurringFrequency {
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+fn default_interval() -> i64 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecurringTaskRule {
+    pub id: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub project_id: String,
+    pub name: String,
+    pub title_template: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_stage_todo")]
+    pub stage: PipelineStage,
+    #[serde(default)]
+    pub priority: Priority,
+    #[serde(default)]
+    pub assignee_id: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub checklist: Vec<String>,
+    pub frequency: RecurringFrequency,
+    #[serde(default = "default_interval")]
+    pub interval: i64,
+    #[serde(default)]
+    pub day_of_week: Option<u8>,
+    #[serde(default)]
+    pub day_of_month: Option<u8>,
+    pub next_run_date: NaiveDate,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub run_count: i64,
+    #[serde(default)]
+    pub last_run_at: Option<DateTime<Utc>>,
+    pub created_by: String,
+}
+
+fn default_stage_todo() -> PipelineStage {
+    PipelineStage::Todo
+}
+
+impl HasMeta for RecurringTaskRule {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn project_id(&self) -> Option<&str> {
+        Some(&self.project_id)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecurringTaskCreate {
+    pub name: String,
+    pub title_template: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_stage_todo")]
+    pub stage: PipelineStage,
+    #[serde(default)]
+    pub priority: Priority,
+    #[serde(default)]
+    pub assignee_id: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub checklist: Vec<String>,
+    pub frequency: RecurringFrequency,
+    #[serde(default = "default_interval")]
+    pub interval: i64,
+    #[serde(default)]
+    pub day_of_week: Option<u8>,
+    #[serde(default)]
+    pub day_of_month: Option<u8>,
+    #[serde(default)]
+    pub next_run_date: Option<NaiveDate>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct RecurringTaskUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub title_template: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub stage: Option<PipelineStage>,
+    #[serde(default)]
+    pub priority: Option<Priority>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub assignee_id: Option<Option<String>>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub checklist: Option<Vec<String>>,
+    #[serde(default)]
+    pub frequency: Option<RecurringFrequency>,
+    #[serde(default)]
+    pub interval: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub day_of_week: Option<Option<u8>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub day_of_month: Option<Option<u8>>,
+    #[serde(default)]
+    pub next_run_date: Option<NaiveDate>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationTrigger {
+    AllSubtasksDone,
+    TaskCreatedUrgent,
+    TaskStageChanged,
+    TaskTagAdded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationAction {
+    MoveStage,
+    AssignUser,
+    AddTag,
+    SetPriority,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutomationRule {
+    pub id: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub project_id: String,
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub trigger: AutomationTrigger,
+    #[serde(default)]
+    pub trigger_value: Option<String>,
+    pub action: AutomationAction,
+    pub action_value: String,
+    #[serde(default)]
+    pub run_count: i64,
+    #[serde(default)]
+    pub last_run_at: Option<DateTime<Utc>>,
+    pub created_by: String,
+}
+
+impl HasMeta for AutomationRule {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn project_id(&self) -> Option<&str> {
+        Some(&self.project_id)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AutomationRuleCreate {
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub trigger: AutomationTrigger,
+    #[serde(default)]
+    pub trigger_value: Option<String>,
+    pub action: AutomationAction,
+    pub action_value: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct AutomationRuleUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub trigger: Option<AutomationTrigger>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub trigger_value: Option<Option<String>>,
+    #[serde(default)]
+    pub action: Option<AutomationAction>,
+    #[serde(default)]
+    pub action_value: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutomationLog {
+    pub id: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub project_id: String,
+    pub rule_id: String,
+    pub rule_name: String,
+    pub rule_kind: String, // "recurring" | "automation"
+    pub task_id: String,
+    pub task_key: String,
+    pub summary: String,
+}
+
+impl HasMeta for AutomationLog {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn project_id(&self) -> Option<&str> {
+        Some(&self.project_id)
+    }
+}
