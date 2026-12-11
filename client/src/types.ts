@@ -244,6 +244,14 @@ export interface TaskLink {
   stage: PipelineStage;
 }
 
+export interface ProjectTaskLink {
+  id: string;
+  project_id: string;
+  source_id: string;
+  target_id: string;
+  kind: TaskLinkKind;
+}
+
 export interface Task {
   id: string;
   project_id: string;

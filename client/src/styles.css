@@ -4080,3 +4080,139 @@ mark.wiki-inline-hl.is-active {
   color: var(--ink);
   font-size: 12.5px;
 }
+
+/* ---------------------------------------------------------------- MW-51: 타임라인 간트 드래그 · 의존성 화살표 · 마일스톤 마커 */
+.gantt-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.gantt-scroll-card {
+  overflow-x: auto;
+}
+.gantt-inner {
+  position: relative;
+}
+.gantt-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: var(--surface);
+  width: 260px;
+  min-width: 260px;
+  max-width: 260px;
+}
+.gantt-head .gantt-sticky-col {
+  background: var(--surface2);
+}
+.gantt-scale {
+  position: relative;
+  min-height: 36px;
+}
+.gantt-scale .is-month {
+  font-weight: 700;
+  color: var(--ink);
+}
+.gantt-ms-diamond {
+  position: absolute;
+  bottom: 2px;
+  transform: translateX(-50%);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--wait);
+  background: color-mix(in srgb, var(--wait) 14%, var(--surface2));
+  border: 1px solid color-mix(in srgb, var(--wait) 42%, transparent);
+  border-radius: 999px;
+  padding: 0 6px;
+  white-space: nowrap;
+  z-index: 4;
+}
+.gantt-ms-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1.5px dashed color-mix(in srgb, var(--wait) 65%, transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+.gantt-group-row {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface2);
+}
+.gantt-group-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  border-right: 1px solid var(--line);
+  background: var(--surface2);
+  color: var(--ink);
+  font-size: 12.5px;
+  padding: 0 10px;
+  cursor: pointer;
+  text-align: left;
+}
+.gantt-group-btn:hover {
+  background: var(--surface3);
+}
+.gantt-dep-svg {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+  z-index: 2;
+  overflow: visible;
+}
+.gantt-dep-path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  opacity: 0.72;
+}
+.gantt-dep-head {
+  fill: var(--accent);
+}
+.gantt-bar.is-draggable {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.gantt-bar.is-dragging {
+  cursor: grabbing;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  z-index: 5;
+  opacity: 0.94;
+}
+.gantt-bar-label {
+  pointer-events: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+}
+.gantt-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: ew-resize;
+  z-index: 3;
+}
+.gantt-handle-start {
+  left: 0;
+  border-radius: 4px 0 0 4px;
+}
+.gantt-handle-end {
+  right: 0;
+  border-radius: 0 4px 4px 0;
+}
+.gantt-handle:hover {
+  background: rgba(255, 255, 255, 0.35);
+}

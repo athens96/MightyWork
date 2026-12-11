@@ -1150,4 +1150,27 @@ async fn recurring_tasks_and_automation_rules() {
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(logs.as_array().unwrap().len(), 3);
+
+    // 5. Project-level task-links endpoint (MW-51 Timeline dependency arrows)
+    let (st, _) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/tasks/{parent_id}/links"),
+            Some(&tok),
+            Some(json!({ "target_id": sub2_id, "kind": "blocks" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, all_links) = app
+        .req(
+            Method::GET,
+            &format!("/api/projects/{pid}/task-links"),
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(all_links.as_array().unwrap().len(), 1);
+    assert_eq!(all_links[0]["kind"], "blocks");
 }

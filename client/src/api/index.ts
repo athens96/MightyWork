@@ -45,6 +45,7 @@ import type {
   ProjectCreate,
   ProjectGraph,
   ProjectInsights,
+  ProjectTaskLink,
   ProjectUpdate,
   ProjectWebhook,
   PublicWikiPage,
@@ -249,6 +250,7 @@ export const tasksApi = {
   toggleWatch: (projectId: string, id: string) => http.post<Task>(`/projects/${projectId}/tasks/${id}/watch`),
   bulk: (projectId: string, body: TaskBulkRequest) => http.post<TaskBulkResult>(`/projects/${projectId}/tasks/bulk`, body),
   subtasks: (projectId: string, id: string) => http.get<Task[]>(`/projects/${projectId}/tasks/${id}/subtasks`),
+  projectLinks: (projectId: string) => http.get<ProjectTaskLink[]>(`/projects/${projectId}/task-links`),
   links: (projectId: string, id: string) => http.get<TaskLink[]>(`/projects/${projectId}/tasks/${id}/links`),
   addLink: (projectId: string, id: string, targetId: string, kind: TaskLinkKind) =>
     http.post<TaskLink>(`/projects/${projectId}/tasks/${id}/links`, { target_id: targetId, kind }),

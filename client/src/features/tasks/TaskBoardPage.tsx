@@ -1322,6 +1322,8 @@ export function TaskBoardPage() {
           projectId={project.id}
           projectKey={project.key}
           tasks={doneMode === "hide" && stageGroup !== "done" ? visible.filter((t) => t.stage !== "done") : visible}
+          milestones={milestones}
+          usersById={usersById}
           canEdit={canEdit}
           onPatchTask={patchTask}
         />

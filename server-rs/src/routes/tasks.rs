@@ -35,6 +35,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/my/tasks", get(list_my_tasks))
         .route("/projects/{project_id}/tasks", get(list_tasks).post(create_task))
+        .route("/projects/{project_id}/task-links", get(list_project_task_links))
         .route("/projects/{project_id}/tasks/bulk", post(bulk_update_tasks))
         .route(
             "/projects/{project_id}/tasks/{task_id}",
@@ -1305,6 +1306,16 @@ async fn list_subtasks(
         out.push(build_task_read(&state.db, s, None, None, None)?);
     }
     Ok(Json(out))
+}
+
+async fn list_project_task_links(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    AuthUser(user): AuthUser,
+) -> ApiResult<Json<Vec<TaskLink>>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    let links = state.db.task_links.list_by_project(&access.project.id)?;
+    Ok(Json(links))
 }
 
 async fn list_task_links(
