@@ -601,7 +601,7 @@ export function TaskBoardPage() {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
-      const typing = Boolean(target?.closest("input, textarea, select, [contenteditable='true']"));
+      const typing = e.target instanceof Element && Boolean(e.target.closest("input, textarea, select, [contenteditable='true']"));
       if (typing) {
         if (e.key === "Escape" && target === quickSearchRef.current) {
           quickSearchRef.current?.blur();

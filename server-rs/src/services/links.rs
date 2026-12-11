@@ -41,10 +41,12 @@ pub fn link_targets(md: &str) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for caps in wiki_link_re().captures_iter(&clean) {
-        let raw = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        let raw_full = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        // MW-49: [[문서#헤딩]] / ![[문서#섹션]] 에서 헤딩 앵커를 분리하고 문서 제목만 추출 ([[#헤딩]]은 같은 문서이므로 제외)
+        let raw = raw_full.split('#').next().unwrap_or("").trim();
         let key = norm_title(raw);
         if !key.is_empty() && seen.insert(key) {
-            out.push(raw.trim().to_string());
+            out.push(raw.to_string());
         }
     }
     out
@@ -110,13 +112,21 @@ pub fn rename_links(md: &str, old_title: &str, new_title: &str) -> String {
     let replace_chunk = |chunk: &str| -> String {
         wiki_link_re()
             .replace_all(chunk, |caps: &regex::Captures| {
-                let target = &caps[1];
-                if norm_title(target) != old_key {
+                let raw_target = &caps[1];
+                let (page_part, hash_part) = match raw_target.split_once('#') {
+                    Some((p, h)) => (p, Some(h)),
+                    None => (raw_target, None),
+                };
+                if norm_title(page_part) != old_key {
                     return caps[0].to_string();
                 }
+                let updated_target = match hash_part {
+                    Some(h) => format!("{new_title}#{h}"),
+                    None => new_title.to_string(),
+                };
                 match caps.get(2) {
-                    Some(alias) => format!("[[{new_title}|{}]]", alias.as_str()),
-                    None => format!("[[{new_title}]]"),
+                    Some(alias) => format!("[[{updated_target}|{}]]", alias.as_str()),
+                    None => format!("[[{updated_target}]]"),
                 }
             })
             .into_owned()
