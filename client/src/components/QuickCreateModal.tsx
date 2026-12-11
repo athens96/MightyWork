@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
-import { tasksApi, templatesApi } from "../api";
+import { Link, useNavigate } from "react-router-dom";
+import { searchApi, tasksApi, templatesApi } from "../api";
 import { can } from "../lib/permissions";
-import type { PipelineStage, Priority, Project, TaskTemplate } from "../types";
+import type { PipelineStage, Priority, Project, SearchHit, TaskTemplate } from "../types";
 import { PRIORITY_LABEL } from "../features/tasks/tones";
 
 export const TASK_CREATED_EVENT = "mightywork:task-created";
@@ -30,6 +30,7 @@ export function QuickCreateModal({ open, onClose, projects, defaultProjectId }: 
   const [checklistItems, setChecklistItems] = useState<string[]>([]);
   const [dueDate, setDueDate] = useState("");
   const [busy, setBusy] = useState(false);
+  const [dupHits, setDupHits] = useState<SearchHit[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -50,6 +51,35 @@ export function QuickCreateModal({ open, onClose, projects, defaultProjectId }: 
     if (!open || !projectId) return;
     templatesApi.list(projectId).then(setTemplates, () => setTemplates([]));
   }, [open, projectId]);
+
+  // MW-52: 새 일감 제목 입력 시 FTS5 유사/중복 일감 자동 감지
+  useEffect(() => {
+    if (!open || !projectId) {
+      setDupHits([]);
+      return;
+    }
+    const q = title.trim();
+    if (q.length < 3) {
+      setDupHits([]);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      searchApi
+        .search(projectId, q)
+        .then((hits) => {
+          if (!active) return;
+          setDupHits(hits.filter((h) => h.kind === "task").slice(0, 4));
+        })
+        .catch(() => {
+          if (active) setDupHits([]);
+        });
+    }, 280);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [open, projectId, title]);
 
   const applyTemplate = (tplId: string) => {
     setSelectedTpl(tplId);
@@ -159,6 +189,27 @@ export function QuickCreateModal({ open, onClose, projects, defaultProjectId }: 
               <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} aria-label="마감일" />
             </div>
             <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="일감 제목" required />
+            {dupHits.length > 0 && (
+              <div className="quick-dup-warn" role="status" aria-label="유사한 기존 일감">
+                <div className="quick-dup-head">유사한 기존 일감 {dupHits.length}건이 있습니다 (중복 확인)</div>
+                <div className="quick-dup-list">
+                  {dupHits.map((h) => (
+                    <Link
+                      key={h.id}
+                      to={`/projects/${projectId}/tasks/${h.id}`}
+                      className="quick-dup-item"
+                      onClick={onClose}
+                    >
+                      <span className="mono">
+                        {writable.find((p) => p.id === projectId)?.key ?? ""}
+                        {h.number != null ? `-${h.number}` : ""}
+                      </span>
+                      <span>{h.title}</span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
             <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="설명 (Markdown · [[위키]] · @멘션)" />
             <input value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="레이블 (쉼표로 구분, 예: bug, frontend)" />
             {checklistItems.length > 0 && (

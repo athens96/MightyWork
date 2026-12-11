@@ -211,6 +211,7 @@ async fn create_triage_item(
         deleted_at: None,
         deleted_by: None,
         via_client: None,
+        custom_values: HashMap::new(),
     };
     state.db.tasks.create(&task)?;
     record_created(&state.db, &task, &user.id, None);
@@ -571,6 +572,7 @@ async fn submit_public_intake(
         deleted_at: None,
         deleted_by: None,
         via_client: None,
+        custom_values: HashMap::new(),
     };
     state.db.tasks.create(&task)?;
     record_created(&state.db, &task, "intake", None);

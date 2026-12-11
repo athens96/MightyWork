@@ -11,16 +11,27 @@ import type { PageStatus, PageType, User, WikiPageSummary } from "../../types";
 import { PAGE_STATUS_LABEL, PAGE_STATUS_TONE, PAGE_TYPE_LABEL } from "./pageProps";
 
 type HealthFilter = "" | "stale" | "orphan" | "broken" | "verified";
+type BasesViewMode = "table" | "board" | "gallery";
+
+const BOARD_STATUS_COLUMNS: { key: PageStatus | "none"; label: string; tone: string }[] = [
+  { key: "draft", label: PAGE_STATUS_LABEL.draft, tone: PAGE_STATUS_TONE.draft },
+  { key: "review", label: PAGE_STATUS_LABEL.review, tone: PAGE_STATUS_TONE.review },
+  { key: "published", label: PAGE_STATUS_LABEL.published, tone: PAGE_STATUS_TONE.published },
+  { key: "deprecated", label: PAGE_STATUS_LABEL.deprecated, tone: PAGE_STATUS_TONE.deprecated },
+  { key: "none", label: "상태 미지정", tone: "" },
+];
 
 /**
- * 위키 문서 목록 — Properties(타입·상태·담당자·태그) + 문서 건강 점검(방치·고아·깨진 링크).
- * 필터는 URL(?type=&status=&owner=&tag=&q=&health=)에 남아 링크로 공유할 수 있다.
+ * 위키 문서 목록 — Properties(타입·상태·담당자·태그) + 문서 건강 점검 + Bases 뷰(표/상태 보드/갤러리).
+ * 필터·뷰는 URL(?type=&status=&owner=&tag=&q=&health=&view=)에 남아 링크로 공유할 수 있다.
  */
 export function WikiIndex({
   pages,
   users,
   basePath,
   projectId,
+  canEdit = false,
+  onChangeStatus,
   refreshing = false,
   lastUpdated = null,
   onRefresh,
@@ -30,12 +41,17 @@ export function WikiIndex({
   users: User[];
   basePath: string;
   projectId: string;
+  canEdit?: boolean;
+  onChangeStatus?: (pageId: string, status: PageStatus | null) => Promise<void>;
   refreshing?: boolean;
   lastUpdated?: Date | null;
   onRefresh?: () => void;
   liveStatus?: SSEStatus;
 }) {
   const [params, setParams] = useSearchParams();
+  const rawView = params.get("view");
+  const viewMode: BasesViewMode = rawView === "board" || rawView === "gallery" ? rawView : "table";
+
   const f = {
     type: params.get("type") ?? "",
     status: params.get("status") ?? "",
@@ -44,9 +60,9 @@ export function WikiIndex({
     q: params.get("q") ?? "",
     health: (params.get("health") ?? "") as HealthFilter,
   };
-  const set = (key: keyof typeof f, value: string) => {
+  const set = (key: keyof typeof f | "view", value: string) => {
     const next = new URLSearchParams(params);
-    if (value) next.set(key, value);
+    if (value && !(key === "view" && value === "table")) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
   };
@@ -83,8 +99,22 @@ export function WikiIndex({
           문서 목록 {rows.length}
           {filtered && ` / ${pages.length}`}
         </span>
+        <div className="segment" role="group" aria-label="위키 Bases 보기 방식">
+          <button type="button" aria-pressed={viewMode === "table"} onClick={() => set("view", "table")}>
+            표
+          </button>
+          <button type="button" aria-pressed={viewMode === "board"} onClick={() => set("view", "board")}>
+            상태 보드
+          </button>
+          <button type="button" aria-pressed={viewMode === "gallery"} onClick={() => set("view", "gallery")}>
+            갤러리
+          </button>
+        </div>
         {filtered && (
-          <button className="btn btn-sm btn-ghost" onClick={() => setParams({}, { replace: true })}>
+          <button
+            className="btn btn-sm btn-ghost"
+            onClick={() => setParams(viewMode === "table" ? {} : { view: viewMode }, { replace: true })}
+          >
             필터 초기화
           </button>
         )}
@@ -192,8 +222,114 @@ export function WikiIndex({
           </button>
         </div>
       )}
+
       {rows.length === 0 ? (
         <div className="empty">{pages.length === 0 ? "아직 문서가 없습니다." : "조건에 맞는 문서가 없습니다."}</div>
+      ) : viewMode === "board" ? (
+        <div className="wiki-bases-board" role="region" aria-label="위키 상태 보드">
+          {BOARD_STATUS_COLUMNS.map((col) => {
+            const colPages = rows.filter((p) => (col.key === "none" ? !p.status : p.status === col.key));
+            return (
+              <section key={col.key} className="wiki-bases-col">
+                <header className="wiki-bases-col-head">
+                  <span className={`pill ${col.tone}`}>{col.label}</span>
+                  <span className="muted mono" style={{ fontSize: 11.5 }}>{colPages.length}</span>
+                </header>
+                <div className="wiki-bases-col-body">
+                  {colPages.length === 0 ? (
+                    <div className="muted" style={{ fontSize: 12, padding: "10px 6px" }}>문서 없음</div>
+                  ) : (
+                    colPages.map((p) => {
+                      const owner = p.owner_id ? usersById.get(p.owner_id) : undefined;
+                      const vs = getWikiVerifyState(p, nowMs);
+                      return (
+                        <article key={p.id} className="card wiki-bases-card">
+                          <Link to={`${basePath}/${p.id}`} className="wiki-bases-card-title">
+                            {p.title}
+                          </Link>
+                          <div className="wiki-bases-card-badges">
+                            {p.page_type && <span className="type-badge">{PAGE_TYPE_LABEL[p.page_type]}</span>}
+                            {vs.status === "verified" && <span className="pill tone-done">✓ 검증됨</span>}
+                            {p.tags.slice(0, 3).map((t) => (
+                              <span key={t} className="tag">#{t}</span>
+                            ))}
+                          </div>
+                          <div className="wiki-bases-card-foot">
+                            <span className="props-owner">
+                              {owner ? (
+                                <>
+                                  <Avatar user={owner} size={16} /> {owner.name || owner.email}
+                                </>
+                              ) : (
+                                <span className="muted">{timeAgo(p.updated_at)}</span>
+                              )}
+                            </span>
+                            {canEdit && onChangeStatus && (
+                              <select
+                                className="wiki-bases-status-sel"
+                                aria-label={`${p.title} 상태 변경`}
+                                value={p.status ?? ""}
+                                onChange={(e) => void onChangeStatus(p.id, (e.target.value || null) as PageStatus | null)}
+                              >
+                                <option value="">미지정</option>
+                                {(Object.keys(PAGE_STATUS_LABEL) as PageStatus[]).map((st) => (
+                                  <option key={st} value={st}>
+                                    {PAGE_STATUS_LABEL[st]}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      ) : viewMode === "gallery" ? (
+        <div className="wiki-gallery-grid" role="region" aria-label="위키 갤러리 뷰">
+          {rows.map((p) => {
+            const owner = p.owner_id ? usersById.get(p.owner_id) : undefined;
+            const vs = getWikiVerifyState(p, nowMs);
+            return (
+              <article key={p.id} className="card wiki-gallery-card">
+                <div className="wiki-bases-card-badges">
+                  {p.page_type && <span className="type-badge">{PAGE_TYPE_LABEL[p.page_type]}</span>}
+                  {p.status && <span className={`pill ${PAGE_STATUS_TONE[p.status]}`}>{PAGE_STATUS_LABEL[p.status]}</span>}
+                  {vs.status === "verified" && <span className="pill tone-done">✓ 검증됨</span>}
+                </div>
+                <Link to={`${basePath}/${p.id}`} className="wiki-gallery-title">
+                  {p.title}
+                </Link>
+                {p.aliases.length > 0 && <div className="muted" style={{ fontSize: 12 }}>별칭: {p.aliases.join(", ")}</div>}
+                {p.tags.length > 0 && (
+                  <div className="index-tags">
+                    {p.tags.map((t) => (
+                      <button key={t} className="tag tag-link" onClick={() => set("tag", t)}>
+                        #{t}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="wiki-gallery-foot">
+                  <span className="props-owner">
+                    {owner ? (
+                      <>
+                        <Avatar user={owner} size={16} /> {owner.name || owner.email}
+                      </>
+                    ) : (
+                      <span className="muted">담당자 미지정</span>
+                    )}
+                  </span>
+                  <span className="muted" style={{ fontSize: 11.5 }}>{timeAgo(p.updated_at)}</span>
+                </div>
+              </article>
+            );
+          })}
+        </div>
       ) : (
         <table className="index-table">
           <thead>

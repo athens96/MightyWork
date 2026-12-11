@@ -1174,3 +1174,100 @@ async fn recurring_tasks_and_automation_rules() {
     assert_eq!(all_links.as_array().unwrap().len(), 1);
     assert_eq!(all_links[0]["kind"], "blocks");
 }
+
+#[tokio::test]
+async fn project_pulse_and_custom_fields() {
+    let app = TestApp::new();
+    let (tok, pid) = app.setup().await;
+
+    // 1. Configure lightweight custom fields (max 5)
+    let (st, proj) = app
+        .req(
+            Method::PUT,
+            &format!("/api/projects/{pid}/custom-fields"),
+            Some(&tok),
+            Some(json!({
+                "fields": [
+                    { "key": "env", "name": "환경", "kind": "select", "options": ["Prod", "Staging"] },
+                    { "key": "customer", "name": "고객사", "kind": "text", "options": [] },
+                    { "key": "impact", "name": "영향도", "kind": "number", "options": [] }
+                ]
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(proj["custom_fields"].as_array().unwrap().len(), 3);
+
+    // Reject > 5 custom fields
+    let (st, _) = app
+        .req(
+            Method::PUT,
+            &format!("/api/projects/{pid}/custom-fields"),
+            Some(&tok),
+            Some(json!({
+                "fields": [
+                    { "key": "f1", "name": "F1", "kind": "text" },
+                    { "key": "f2", "name": "F2", "kind": "text" },
+                    { "key": "f3", "name": "F3", "kind": "text" },
+                    { "key": "f4", "name": "F4", "kind": "text" },
+                    { "key": "f5", "name": "F5", "kind": "text" },
+                    { "key": "f6", "name": "F6", "kind": "text" }
+                ]
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Save custom_values on a task and verify persistence
+    let (st, t) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/tasks"),
+            Some(&tok),
+            Some(json!({
+                "title": "커스텀 필드 테스트",
+                "stage": "done",
+                "custom_values": { "env": "Prod", "impact": 9 }
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(t["custom_values"]["env"], "Prod");
+    assert_eq!(t["custom_values"]["impact"], 9);
+
+    // 2. Publish a Project Status Update (Pulse) with auto-completed summary
+    let (st, pulse) = app
+        .req(
+            Method::POST,
+            &format!("/api/projects/{pid}/updates"),
+            Some(&tok),
+            Some(json!({
+                "health": "on_track",
+                "summary": "이번 주 핵심 기능 배포가 순조롭게 진행 중입니다.",
+                "days_window": 7,
+                "send_webhook": false
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(pulse["health"], "on_track");
+    assert_eq!(pulse["completed_count"], 1);
+    assert_eq!(pulse["completed_keys"].as_array().unwrap().len(), 1);
+    let pulse_id = pulse["id"].as_str().unwrap();
+
+    let (st, list) = app
+        .req(Method::GET, &format!("/api/projects/{pid}/updates"), Some(&tok), None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    let (st, _) = app
+        .req(
+            Method::DELETE,
+            &format!("/api/projects/{pid}/updates/{pulse_id}"),
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+}

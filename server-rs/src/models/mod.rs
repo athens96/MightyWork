@@ -174,6 +174,25 @@ pub struct OwnershipTransferRequest {
 
 // ---------------------------------------------------------------- Project
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomFieldKind {
+    Select,
+    Text,
+    Number,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomFieldDef {
+    #[serde(default = "new_id")]
+    pub id: String,
+    pub key: String,
+    pub name: String,
+    pub kind: CustomFieldKind,
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     pub id: String,
@@ -186,6 +205,8 @@ pub struct Project {
     pub created_by: String,
     #[serde(default)]
     pub task_seq: i64,
+    #[serde(default)]
+    pub custom_fields: Vec<CustomFieldDef>,
 }
 
 impl HasMeta for Project {
@@ -425,6 +446,8 @@ pub struct Task {
     pub deleted_by: Option<String>,
     #[serde(default)]
     pub via_client: Option<String>,
+    #[serde(default)]
+    pub custom_values: HashMap<String, Value>,
 }
 
 impl HasMeta for Task {
@@ -483,6 +506,8 @@ pub struct TaskCreate {
     pub estimate: Option<i64>,
     #[serde(default)]
     pub checklist: Vec<ChecklistItem>,
+    #[serde(default)]
+    pub custom_values: HashMap<String, Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -515,6 +540,8 @@ pub struct TaskUpdate {
     pub estimate: Option<Option<i64>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub checklist: Option<Option<Vec<ChecklistItem>>>,
+    #[serde(default)]
+    pub custom_values: Option<HashMap<String, Value>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1378,4 +1405,71 @@ impl HasMeta for AutomationLog {
     fn project_id(&self) -> Option<&str> {
         Some(&self.project_id)
     }
+}
+
+// ---------------------------------------------------------------- MW-52: 프로젝트 상태 업데이트(Pulse) · 커스텀 필드
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PulseHealth {
+    OnTrack,
+    AtRisk,
+    OffTrack,
+}
+
+impl PulseHealth {
+    pub fn label(&self) -> &'static str {
+        match self {
+            PulseHealth::OnTrack => "순조로움",
+            PulseHealth::AtRisk => "주의",
+            PulseHealth::OffTrack => "지연",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectStatusUpdate {
+    pub id: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub project_id: String,
+    pub author_id: String,
+    pub health: PulseHealth,
+    #[serde(default)]
+    pub milestone_id: Option<String>,
+    pub summary: String,
+    #[serde(default)]
+    pub completed_count: usize,
+    #[serde(default)]
+    pub completed_keys: Vec<String>,
+    #[serde(default)]
+    pub in_progress_count: usize,
+    #[serde(default)]
+    pub webhook_sent: bool,
+}
+
+impl HasMeta for ProjectStatusUpdate {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn project_id(&self) -> Option<&str> {
+        Some(&self.project_id)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProjectStatusUpdateCreate {
+    pub health: PulseHealth,
+    #[serde(default)]
+    pub milestone_id: Option<String>,
+    pub summary: String,
+    #[serde(default)]
+    pub days_window: Option<i64>,
+    #[serde(default)]
+    pub send_webhook: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CustomFieldsUpdate {
+    pub fields: Vec<CustomFieldDef>,
 }

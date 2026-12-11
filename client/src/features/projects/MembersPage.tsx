@@ -19,6 +19,7 @@ import type {
   WebhookPreset,
 } from "../../types";
 import { AutomationPanel } from "./AutomationPanel";
+import { CustomFieldsCard } from "./CustomFieldsCard";
 import { useCurrentProject } from "./ProjectLayout";
 import { useProjects } from "./ProjectsContext";
 
@@ -429,6 +430,7 @@ export function MembersPage() {
         <div className="kb-section">
           {notice && <p className="alert tone-done">{notice}</p>}
           {error && <p className="error">{error}</p>}
+          <CustomFieldsCard project={project} onSaved={reloadProjects} />
           <form className="card mcp-connect" onSubmit={(e) => saveGitHub(e, false)}>
             <h3>GitHub Webhook 연동</h3>
             <p className="muted mcp-help">

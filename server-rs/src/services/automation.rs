@@ -154,6 +154,7 @@ pub fn execute_recurring_rule(
         deleted_at: None,
         deleted_by: None,
         via_client: Some("recurring-scheduler".to_string()),
+        custom_values: std::collections::HashMap::new(),
     };
 
     db.tasks.create(&task)?;

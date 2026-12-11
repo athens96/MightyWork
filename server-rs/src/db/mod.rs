@@ -10,7 +10,7 @@ use crate::models::{
     Attachment, AuditLog, AutomationLog, AutomationRule, Comment, Cycle, GitHubIntegration,
     GitHubLink, GlossaryTerm, KnowledgeEntity, KnowledgeRelation, Milestone, Notification,
     OAuthClient, OAuthGrant, Project, ProjectIntake, ProjectMember, ProjectPipeline,
-    ProjectWebhook, RecurringTaskRule, RefreshToken, SavedView, Task, TaskActivity, TaskLink,
+    ProjectStatusUpdate, ProjectWebhook, RecurringTaskRule, RefreshToken, SavedView, Task, TaskActivity, TaskLink,
     TaskTemplate, User, WebhookDelivery, WikiComment, WikiPage, WikiRevision, WikiShareLink,
     WikiTemplate,
 };
@@ -45,6 +45,7 @@ pub const PROJECT_SCOPED_TABLES: &[&str] = &[
     "recurring_task_rules",
     "automation_rules",
     "automation_logs",
+    "project_updates",
 ];
 
 #[derive(Clone)]
@@ -82,6 +83,7 @@ pub struct Database {
     pub recurring_task_rules: SqliteRepo<RecurringTaskRule>,
     pub automation_rules: SqliteRepo<AutomationRule>,
     pub automation_logs: SqliteRepo<AutomationLog>,
+    pub project_updates: SqliteRepo<ProjectStatusUpdate>,
     pub oauth_clients: SqliteRepo<OAuthClient>,
     pub oauth_grants: SqliteRepo<OAuthGrant>,
     pub refresh_tokens: SqliteRepo<RefreshToken>,
@@ -124,6 +126,7 @@ impl Database {
             recurring_task_rules: SqliteRepo::new(engine.clone(), "recurring_task_rules")?,
             automation_rules: SqliteRepo::new(engine.clone(), "automation_rules")?,
             automation_logs: SqliteRepo::new(engine.clone(), "automation_logs")?,
+            project_updates: SqliteRepo::new(engine.clone(), "project_updates")?,
             oauth_clients: SqliteRepo::new(engine.clone(), "oauth_clients")?,
             oauth_grants: SqliteRepo::new(engine.clone(), "oauth_grants")?,
             refresh_tokens: SqliteRepo::new(engine.clone(), "refresh_tokens")?,

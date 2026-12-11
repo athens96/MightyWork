@@ -2,7 +2,7 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../../components/Avatar";
 import { CloseIcon, TrashIcon } from "../../components/icons";
 import { dueState, timeAgo } from "../../lib/time";
-import type { Cycle, Milestone, PipelineStageInfo, Priority, Task, TaskUpdate, User } from "../../types";
+import type { CustomFieldDef, Cycle, Milestone, PipelineStageInfo, Priority, Task, TaskUpdate, User } from "../../types";
 import { PRIORITY_LABEL, STAGE_TONE } from "./tones";
 
 interface Props {
@@ -11,6 +11,7 @@ interface Props {
   cycles?: Cycle[];
   milestones?: Milestone[];
   versions?: string[];
+  customFields?: CustomFieldDef[];
   users: User[]; // 보고자 등 표시용
   assignees: User[]; // 작업자 후보 (프로젝트 멤버)
   readOnly: boolean; // 편집 권한 없음
@@ -20,7 +21,7 @@ interface Props {
 }
 
 /** 오른쪽 속성 사이드바 — 설정 행 패턴(이름 왼쪽, 컨트롤 오른쪽), 바꾸면 즉시 저장 */
-export function TaskProperties({ task, stages, cycles = [], milestones = [], versions = [], users, assignees, readOnly, canDelete, onPatch, onDelete }: Props) {
+export function TaskProperties({ task, stages, cycles = [], milestones = [], versions = [], customFields = [], users, assignees, readOnly, canDelete, onPatch, onDelete }: Props) {
   const [version, setVersion] = useState(task.version ?? "");
   const [estimate, setEstimate] = useState(task.estimate?.toString() ?? "");
   const [tagDraft, setTagDraft] = useState("");
@@ -218,6 +219,75 @@ export function TaskProperties({ task, stages, cycles = [], milestones = [], ver
           {readOnly && task.tags.length === 0 && <span className="muted">없음</span>}
         </div>
       </div>
+
+      {customFields.length > 0 && (
+        <>
+          <div className="prop-divider" />
+          {customFields.map((cf) => {
+            const rawVal = task.custom_values?.[cf.key];
+            const strVal = rawVal === null || rawVal === undefined ? "" : String(rawVal);
+            const saveCf = (nextVal: string | number | null) => {
+              const nextMap = { ...(task.custom_values ?? {}) };
+              if (nextVal === null || nextVal === "") delete nextMap[cf.key];
+              else nextMap[cf.key] = nextVal;
+              onPatch({ custom_values: nextMap });
+            };
+            return (
+              <div key={cf.id || cf.key} className="prop">
+                <span className="prop-name" title={cf.name}>
+                  {cf.name}
+                </span>
+                {cf.kind === "select" ? (
+                  <select
+                    className="prop-control"
+                    aria-label={cf.name}
+                    value={strVal}
+                    onChange={(e) => saveCf(e.target.value || null)}
+                  >
+                    <option value="">미지정</option>
+                    {cf.options.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                ) : cf.kind === "number" ? (
+                  <input
+                    className="prop-control"
+                    type="number"
+                    aria-label={cf.name}
+                    defaultValue={strVal}
+                    key={`${task.id}-${cf.key}-${strVal}`}
+                    placeholder="—"
+                    onBlur={(e) => {
+                      const v = e.target.value.trim();
+                      const num = v === "" ? null : Number(v);
+                      if (num === null || !Number.isNaN(num)) {
+                        if (num !== (rawVal ?? null)) saveCf(num);
+                      }
+                    }}
+                    onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                  />
+                ) : (
+                  <input
+                    className="prop-control"
+                    type="text"
+                    aria-label={cf.name}
+                    defaultValue={strVal}
+                    key={`${task.id}-${cf.key}-${strVal}`}
+                    placeholder="—"
+                    onBlur={(e) => {
+                      const v = e.target.value.trim();
+                      if (v !== strVal) saveCf(v || null);
+                    }}
+                    onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.target as HTMLInputElement).blur()}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
 
       </fieldset>
       {readOnly && <p className="props-note">편집 권한이 없어 읽기만 가능합니다.</p>}

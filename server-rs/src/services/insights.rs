@@ -451,6 +451,7 @@ mod tests {
             via_client: None,
             deleted_at: None,
             deleted_by: None,
+            custom_values: std::collections::HashMap::new(),
         }
     }
 

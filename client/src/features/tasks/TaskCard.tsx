@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Avatar } from "../../components/Avatar";
 import { CheckSquareIcon, CommentIcon } from "../../components/icons";
 import { dueState, formatDate } from "../../lib/time";
-import type { PipelineStage, PipelineStageInfo, Task, User } from "../../types";
+import type { CustomFieldDef, PipelineStage, PipelineStageInfo, Task, User } from "../../types";
 import { PRIORITY_META, STAGE_TONE } from "./tones";
 
 interface Props {
@@ -12,6 +12,7 @@ interface Props {
   href: string;
   assignee: User | undefined;
   stages: PipelineStageInfo[];
+  customFields?: CustomFieldDef[];
   selected: boolean;
   focused?: boolean;
   compact?: boolean;
@@ -45,6 +46,7 @@ export function TaskCard({
   href,
   assignee,
   stages,
+  customFields = [],
   selected,
   focused = false,
   compact = false,
@@ -140,6 +142,23 @@ export function TaskCard({
           <span className="task-title-text">{task.title}</span>
         </div>
         {!compact && preview && <div className="task-preview">{preview}</div>}
+        {!compact && customFields.length > 0 && task.custom_values && (
+          (() => {
+            const filled = customFields
+              .filter((cf) => task.custom_values?.[cf.key] !== undefined && task.custom_values?.[cf.key] !== null && task.custom_values?.[cf.key] !== "")
+              .slice(0, 2);
+            if (filled.length === 0) return null;
+            return (
+              <div className="task-cf-chips">
+                {filled.map((cf) => (
+                  <span key={cf.key} className="tag" title={`${cf.name}: ${String(task.custom_values![cf.key])}`}>
+                    {cf.name}: {String(task.custom_values![cf.key])}
+                  </span>
+                ))}
+              </div>
+            );
+          })()
+        )}
         <div className="task-foot">
           {(assignee || !compact) && <Avatar user={assignee} size={compact ? 16 : 18} />}
           {(!compact || assignee) && (

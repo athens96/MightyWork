@@ -9,6 +9,7 @@ import type { Cycle, CycleStatus } from "../../types";
 import { useCurrentProject } from "../projects/ProjectLayout";
 import { InsightsSection } from "./InsightsSection";
 import { MilestonesSection } from "./MilestonesSection";
+import { PulseSection } from "./PulseSection";
 import { ReleasesSection } from "./ReleasesSection";
 
 const STATUS_META: Record<CycleStatus, { label: string; tone: string }> = {
@@ -110,7 +111,9 @@ export function CyclesPage() {
         ? "releases"
         : tabParam === "insights"
           ? "insights"
-          : "cycles";
+          : tabParam === "pulse"
+            ? "pulse"
+            : "cycles";
   const [cycles, setCycles] = useState<Cycle[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -232,6 +235,9 @@ export function CyclesPage() {
           <button aria-pressed={activeTab === "insights"} onClick={() => setSearchParams({ tab: "insights" }, { replace: true })}>
             흐름 인사이트
           </button>
+          <button aria-pressed={activeTab === "pulse"} onClick={() => setSearchParams({ tab: "pulse" }, { replace: true })}>
+            상태 업데이트
+          </button>
         </div>
       </div>
 
@@ -241,6 +247,8 @@ export function CyclesPage() {
         <ReleasesSection project={project} />
       ) : activeTab === "insights" ? (
         <InsightsSection project={project} />
+      ) : activeTab === "pulse" ? (
+        <PulseSection project={project} />
       ) : (
         <>
       <section className="tiles">

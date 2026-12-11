@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use regex::Regex;
 use serde::Deserialize;
@@ -11,14 +11,17 @@ use serde_json::json;
 
 use crate::error::{ApiError, ApiResult};
 use crate::models::{
-    new_id, utcnow, AuditLog, OwnershipTransferRequest, Permission, Project, ProjectCreate,
-    ProjectMember, ProjectRead, ProjectUpdate,
+    new_id, utcnow, AuditLog, CustomFieldDef, CustomFieldsUpdate, OwnershipTransferRequest,
+    Permission, PipelineStage, Project, ProjectCreate, ProjectMember, ProjectRead,
+    ProjectStatusUpdate, ProjectStatusUpdateCreate, ProjectUpdate,
 };
 use crate::routes::deps::{require_perm, require_project_access, AuthUser};
 use crate::services::access::{accessible_projects, find_member, Access};
 use crate::services::audit::record_audit;
+use crate::services::events::publish_event;
 use crate::services::notifications::notify_user;
 use crate::services::tasks::delete_project_cascade;
+use crate::services::webhooks::dispatch_project_webhooks;
 use crate::AppState;
 
 fn project_key_re() -> &'static Regex {
@@ -35,6 +38,15 @@ pub fn router() -> Router<AppState> {
         )
         .route("/projects/{project_id}/transfer-ownership", post(transfer_ownership))
         .route("/projects/{project_id}/audit-logs", get(list_audit_logs))
+        .route("/projects/{project_id}/custom-fields", put(update_custom_fields))
+        .route(
+            "/projects/{project_id}/updates",
+            get(list_project_updates).post(create_project_update),
+        )
+        .route(
+            "/projects/{project_id}/updates/{update_id}",
+            delete(delete_project_update),
+        )
 }
 
 fn to_read(access: &Access, project: Option<Project>) -> ProjectRead {
@@ -82,6 +94,7 @@ async fn create_project(
         key: key.clone(),
         created_by: user.id.clone(),
         task_seq: 0,
+        custom_fields: vec![],
     };
     state.db.projects.create(&project)?;
     record_audit(
@@ -264,5 +277,213 @@ async fn delete_project(
         return Err(ApiError::forbidden("Only the project owner can delete the project"));
     }
     delete_project_cascade(&state.db, &access.project.id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------- MW-52: 경량 커스텀 필드 (최대 5개)
+
+async fn update_custom_fields(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<CustomFieldsUpdate>,
+) -> ApiResult<Json<ProjectRead>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    require_perm(&access, Permission::Edit)?;
+    if body.fields.len() > 5 {
+        return Err(ApiError::unprocessable("프로젝트당 커스텀 필드는 최대 5개까지 설정할 수 있습니다."));
+    }
+
+    let mut seen_keys = std::collections::HashSet::new();
+    let mut cleaned: Vec<CustomFieldDef> = Vec::with_capacity(body.fields.len());
+    for (idx, f) in body.fields.into_iter().enumerate() {
+        let name = f.name.trim().to_string();
+        if name.is_empty() || name.chars().count() > 40 {
+            return Err(ApiError::unprocessable("필드 이름은 1..40자여야 합니다."));
+        }
+        let mut key = f
+            .key
+            .trim()
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+            .collect::<String>();
+        key = key.trim_matches('_').to_string();
+        if key.is_empty() {
+            key = format!("field_{}", idx + 1);
+        }
+        if !seen_keys.insert(key.clone()) {
+            key = format!("{key}_{}", idx + 1);
+            seen_keys.insert(key.clone());
+        }
+        let options: Vec<String> = f
+            .options
+            .into_iter()
+            .map(|o| o.trim().to_string())
+            .filter(|o| !o.is_empty())
+            .take(20)
+            .collect();
+        cleaned.push(CustomFieldDef {
+            id: if f.id.trim().is_empty() { new_id() } else { f.id },
+            key,
+            name,
+            kind: f.kind,
+            options,
+        });
+    }
+
+    let mut latest = state
+        .db
+        .projects
+        .get(&access.project.id)?
+        .unwrap_or_else(|| access.project.clone());
+    latest.custom_fields = cleaned;
+    latest.updated_at = utcnow();
+    state.db.projects.update(&latest)?;
+    record_audit(
+        &state.db,
+        &latest.id,
+        &user.id,
+        "project.custom_fields_updated",
+        "project",
+        &latest.id,
+        format!("커스텀 필드 {}개 저장", latest.custom_fields.len()),
+        HashMap::new(),
+    );
+    Ok(Json(to_read(&access, Some(latest))))
+}
+
+// ---------------------------------------------------------------- MW-52: 프로젝트 상태 업데이트 (Pulse)
+
+async fn list_project_updates(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    AuthUser(user): AuthUser,
+) -> ApiResult<Json<Vec<ProjectStatusUpdate>>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    let mut updates = state.db.project_updates.list_by_project(&access.project.id)?;
+    updates.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    Ok(Json(updates))
+}
+
+async fn create_project_update(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<ProjectStatusUpdateCreate>,
+) -> ApiResult<(StatusCode, Json<ProjectStatusUpdate>)> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    require_perm(&access, Permission::Create)?;
+    let summary = body.summary.trim().to_string();
+    if summary.is_empty() || summary.chars().count() > 4000 {
+        return Err(ApiError::unprocessable("summary must be 1..4000 chars"));
+    }
+
+    if let Some(ref mid) = body.milestone_id {
+        let m = state.db.milestones.get(mid)?;
+        if m.as_ref().map(|x| x.project_id.as_str()) != Some(access.project.id.as_str()) {
+            return Err(ApiError::bad_request("Milestone not found"));
+        }
+    }
+
+    let now = utcnow();
+    let window_days = body.days_window.unwrap_or(7).clamp(1, 90);
+    let cutoff = now - chrono::Duration::days(window_days);
+
+    let active_tasks: Vec<_> = state
+        .db
+        .tasks
+        .list_by_project(&access.project.id)?
+        .into_iter()
+        .filter(|t| {
+            t.deleted_at.is_none()
+                && t.triage_status.is_none()
+                && body
+                    .milestone_id
+                    .as_deref()
+                    .is_none_or(|mid| t.milestone_id.as_deref() == Some(mid))
+        })
+        .collect();
+
+    let mut recent_done: Vec<_> = active_tasks
+        .iter()
+        .filter(|t| t.stage == PipelineStage::Done && t.updated_at >= cutoff)
+        .collect();
+    recent_done.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+
+    let completed_count = recent_done.len();
+    let completed_keys: Vec<String> = recent_done
+        .iter()
+        .take(12)
+        .map(|t| format!("{}-{} {}", access.project.key, t.number, t.title))
+        .collect();
+    let in_progress_count = active_tasks
+        .iter()
+        .filter(|t| matches!(t.stage, PipelineStage::InProgress | PipelineStage::Review | PipelineStage::Qa))
+        .count();
+
+    let mut post = ProjectStatusUpdate {
+        id: new_id(),
+        created_at: now,
+        updated_at: now,
+        project_id: access.project.id.clone(),
+        author_id: user.id.clone(),
+        health: body.health,
+        milestone_id: body.milestone_id,
+        summary: summary.clone(),
+        completed_count,
+        completed_keys,
+        in_progress_count,
+        webhook_sent: false,
+    };
+
+    if body.send_webhook {
+        let abs_link = format!(
+            "{}/projects/{}/cycles?tab=pulse",
+            state.settings.app_url.trim_end_matches('/'),
+            access.project.id
+        );
+        dispatch_project_webhooks(
+            &state.db,
+            state.webhook_sender.clone(),
+            &access.project,
+            "task.updated",
+            format!("[상태 업데이트 · {}] {}", post.health.label(), access.project.name),
+            format!(
+                "{summary}\n(최근 {window_days}일 완료 {completed_count}건 · 진행 중 {in_progress_count}건)"
+            ),
+            abs_link,
+            Some(json!({ "pulse_id": post.id, "health": post.health })),
+        );
+        post.webhook_sent = true;
+    }
+
+    state.db.project_updates.create(&post)?;
+    publish_event(
+        &state.db,
+        &state.events,
+        &access.project.id,
+        "project.pulse_created",
+        json!({ "update_id": post.id, "health": post.health }),
+    );
+    Ok((StatusCode::CREATED, Json(post)))
+}
+
+async fn delete_project_update(
+    State(state): State<AppState>,
+    Path((project_id, update_id)): Path<(String, String)>,
+    AuthUser(user): AuthUser,
+) -> ApiResult<StatusCode> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    let post = state
+        .db
+        .project_updates
+        .get(&update_id)?
+        .filter(|u| u.project_id == access.project.id)
+        .ok_or_else(|| ApiError::not_found("Status update not found"))?;
+    if post.author_id != user.id {
+        require_perm(&access, Permission::Delete)?;
+    }
+    state.db.project_updates.delete(&post.id)?;
     Ok(StatusCode::NO_CONTENT)
 }

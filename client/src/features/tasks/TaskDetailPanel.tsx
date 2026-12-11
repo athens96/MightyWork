@@ -1,5 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import type { WikiCrepeEditorHandle } from "../wiki/WikiCrepeEditor";
+
+const WikiCrepeEditor = lazy(() => import("../wiki/WikiCrepeEditor"));
+const TASK_EDITOR_MODE_KEY = "mw:task-editor-mode";
+type TaskEditorMode = "wysiwyg" | "source";
+
+function loadTaskEditorMode(): TaskEditorMode {
+  try {
+    return localStorage.getItem(TASK_EDITOR_MODE_KEY) === "wysiwyg" ? "wysiwyg" : "source";
+  } catch {
+    return "source";
+  }
+}
 import { attachmentsApi, commentsApi, githubApi, tasksApi, wikiApi } from "../../api";
 import { ApiError, saveBlob } from "../../api/http";
 import { useAuth } from "../../auth/AuthContext";
@@ -51,12 +64,14 @@ export function TaskDetailPanel() {
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState<string | null>(null); // null = 보기 모드
+  const [descMode, setDescMode] = useState<TaskEditorMode>(loadTaskEditorMode);
   const [pendingDescDraft, setPendingDescDraft] = useState<SavedDraft<string> | null>(null);
   const [descCursor, setDescCursor] = useState(0);
   const [newSubTitle, setNewSubTitle] = useState("");
   const [linkKind, setLinkKind] = useState<TaskLinkKind>("relates_to");
   const [linkTarget, setLinkTarget] = useState("");
   const descRef = useRef<HTMLTextAreaElement>(null);
+  const crepeRef = useRef<WikiCrepeEditorHandle>(null);
   const attInput = useRef<HTMLInputElement>(null);
   const resolver = useLinkResolver(project, { tasks, pages });
   const descSuggest = useEditorSuggest(desc ?? "", descCursor, pages, members);
@@ -364,9 +379,23 @@ export function TaskDetailPanel() {
     }
   }, [task?.id, task?.description, descDraftKey, editable]);
 
+  const switchDescMode = (next: TaskEditorMode) => {
+    if (descMode === "wysiwyg" && next === "source") {
+      const latest = crepeRef.current?.getMarkdown();
+      if (latest !== null && latest !== undefined) setDesc(latest);
+    }
+    setDescMode(next);
+    try {
+      localStorage.setItem(TASK_EDITOR_MODE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const saveDesc = async () => {
     if (desc === null) return;
-    await patch({ description: desc });
+    const latest = descMode === "wysiwyg" ? (crepeRef.current?.getMarkdown() ?? desc) : desc;
+    await patch({ description: latest });
     if (descDraftKey) clearDraft(descDraftKey);
     setPendingDescDraft(null);
     setDesc(null);
@@ -618,64 +647,102 @@ export function TaskDetailPanel() {
                   )
                 ) : (
                   <div className="desc-editor">
-                    <EditorSuggestBar
-                      match={descSuggest.match}
-                      items={descSuggest.items}
-                      index={descSuggest.index}
-                      value={desc}
-                      onPick={(next, pos) => {
-                        setDesc(next);
-                        setDescCursor(pos);
-                        requestAnimationFrame(() => descRef.current?.setSelectionRange(pos, pos));
-                      }}
-                    />
-                    <MarkdownToolbar textareaRef={descRef} value={desc} onChange={setDesc} />
-                    <div className="editor-split compact">
-                      <textarea
-                        ref={descRef}
-                        autoFocus
-                        value={desc}
-                        onChange={(e) => {
-                          setDesc(e.target.value);
-                          setDescCursor(e.target.selectionStart ?? e.target.value.length);
-                        }}
-                        onSelect={(e) => setDescCursor((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
-                        onPaste={(e) => {
-                          const img = extractImageFile(e.clipboardData);
-                          if (img && can("create")) {
-                            e.preventDefault();
-                            insertUploadedImage(project.id, img, desc, descRef.current, setDesc);
-                          }
-                        }}
-                        onDrop={(e) => {
-                          const img = extractImageFile(e.dataTransfer);
-                          if (img && can("create")) {
-                            e.preventDefault();
-                            insertUploadedImage(project.id, img, desc, descRef.current, setDesc);
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (
-                            descSuggest.handleKeyDown(e, (next, pos) => {
-                              setDesc(next);
-                              setDescCursor(pos);
-                              requestAnimationFrame(() => descRef.current?.setSelectionRange(pos, pos));
-                            })
-                          ) {
-                            return;
-                          }
-                          if ((e.metaKey || e.ctrlKey) && e.key === "s") {
-                            e.preventDefault();
-                            saveDesc();
-                          }
-                        }}
-                        placeholder="배경, 목표, 완료 조건 등을 Markdown으로 작성하세요 ([[위키]], @멘션, 이미지 붙여넣기 지원)"
-                      />
-                      <div className="editor-preview">
-                        <div className="editor-preview-label">미리보기</div>
-                        {desc ? <Markdown links={resolver}>{desc}</Markdown> : <p className="muted">입력하면 여기에 렌더링됩니다.</p>}
+                    <div className="wiki-editor-modebar" style={{ marginBottom: 6 }}>
+                      <div className="segment" role="group" aria-label="설명 편집기 방식">
+                        <button
+                          type="button"
+                          aria-pressed={descMode === "wysiwyg"}
+                          onClick={() => switchDescMode("wysiwyg")}
+                        >
+                          WYSIWYG
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={descMode === "source"}
+                          onClick={() => switchDescMode("source")}
+                        >
+                          원문 MD
+                        </button>
                       </div>
                     </div>
+                    {descMode === "wysiwyg" ? (
+                      <Suspense fallback={<div className="wiki-crepe-loading muted">에디터 불러오는 중…</div>}>
+                        <WikiCrepeEditor
+                          ref={crepeRef}
+                          projectId={project.id}
+                          projectKey={project.key}
+                          pageId={task.id}
+                          pages={pages}
+                          tasks={tasks}
+                          value={desc}
+                          syncSeq={0}
+                          canUpload={can("create")}
+                          onChange={(md) => setDesc(md)}
+                          onSave={() => void saveDesc()}
+                        />
+                      </Suspense>
+                    ) : (
+                      <>
+                        <EditorSuggestBar
+                          match={descSuggest.match}
+                          items={descSuggest.items}
+                          index={descSuggest.index}
+                          value={desc}
+                          onPick={(next, pos) => {
+                            setDesc(next);
+                            setDescCursor(pos);
+                            requestAnimationFrame(() => descRef.current?.setSelectionRange(pos, pos));
+                          }}
+                        />
+                        <MarkdownToolbar textareaRef={descRef} value={desc} onChange={setDesc} />
+                        <div className="editor-split compact">
+                          <textarea
+                            ref={descRef}
+                            autoFocus
+                            value={desc}
+                            onChange={(e) => {
+                              setDesc(e.target.value);
+                              setDescCursor(e.target.selectionStart ?? e.target.value.length);
+                            }}
+                            onSelect={(e) => setDescCursor((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
+                            onPaste={(e) => {
+                              const img = extractImageFile(e.clipboardData);
+                              if (img && can("create")) {
+                                e.preventDefault();
+                                insertUploadedImage(project.id, img, desc, descRef.current, setDesc);
+                              }
+                            }}
+                            onDrop={(e) => {
+                              const img = extractImageFile(e.dataTransfer);
+                              if (img && can("create")) {
+                                e.preventDefault();
+                                insertUploadedImage(project.id, img, desc, descRef.current, setDesc);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (
+                                descSuggest.handleKeyDown(e, (next, pos) => {
+                                  setDesc(next);
+                                  setDescCursor(pos);
+                                  requestAnimationFrame(() => descRef.current?.setSelectionRange(pos, pos));
+                                })
+                              ) {
+                                return;
+                              }
+                              if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+                                e.preventDefault();
+                                saveDesc();
+                              }
+                            }}
+                            placeholder="배경, 목표, 완료 조건 등을 Markdown으로 작성하세요 ([[위키]], @멘션, 이미지 붙여넣기 지원)"
+                          />
+                          <div className="editor-preview">
+                            <div className="editor-preview-label">미리보기</div>
+                            {desc ? <Markdown links={resolver}>{desc}</Markdown> : <p className="muted">입력하면 여기에 렌더링됩니다.</p>}
+                          </div>
+                        </div>
+                      </>
+                    )}
                     <div className="editor-foot">
                       <span className="editor-hint">
                         <code>[[위키 제목]]</code> <code>@멘션</code> <code>{project.key}-12</code> · 저장 ⌘S
@@ -922,6 +989,7 @@ export function TaskDetailPanel() {
               cycles={cycles}
               milestones={milestones}
               versions={sortVersionLabels([...new Set(tasks.flatMap((t) => (t.version ? [t.version] : [])))])}
+              customFields={project.custom_fields ?? []}
               users={users}
               assignees={members}
               readOnly={!editable}

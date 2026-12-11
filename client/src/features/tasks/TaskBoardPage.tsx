@@ -399,6 +399,15 @@ export function TaskBoardPage() {
       if (milestoneFilter && milestoneFilter !== "none" && t.milestone_id !== milestoneFilter) return false;
       if (versionFilter === "none" && t.version) return false;
       if (versionFilter && versionFilter !== "none" && t.version !== versionFilter) return false;
+      for (const cf of project.custom_fields ?? []) {
+        if (cf.kind !== "select") continue;
+        const want = params.get(`cf_${cf.key}`);
+        if (!want) continue;
+        const got = t.custom_values?.[cf.key];
+        if (want === "none" ? got !== undefined && got !== null && got !== "" : String(got ?? "") !== want) {
+          return false;
+        }
+      }
       if (quickQuery && !matchesQuickQuery(t, project.key, quickQuery)) return false;
       return true;
     });
@@ -413,7 +422,7 @@ export function TaskBoardPage() {
       }
       return a.number - b.number;
     });
-  }, [tasks, assignee, priority, tag, dueFilter, cycleFilter, milestoneFilter, versionFilter, quickQuery, project.key, sort, me?.id]);
+  }, [tasks, assignee, priority, tag, dueFilter, cycleFilter, milestoneFilter, versionFilter, quickQuery, project.key, project.custom_fields, params, sort, me?.id]);
 
   // 2단계 필터 (KPI 타일 단계 그룹 선택 적용)
   const visible = useMemo(
@@ -429,6 +438,7 @@ export function TaskBoardPage() {
     (dueFilter ? 1 : 0) +
     (cycleFilter ? 1 : 0) +
     (milestoneFilter ? 1 : 0) +
+    (project.custom_fields ?? []).filter((cf) => cf.kind === "select" && Boolean(params.get(`cf_${cf.key}`))).length +
     (sort !== "number" ? 1 : 0);
   const showAdvancedFilters = moreFiltersOpen || advancedFilterCount > 0;
   const hasFilters =
@@ -715,6 +725,7 @@ export function TaskBoardPage() {
       href={`/projects/${project.id}/tasks/${task.id}`}
       assignee={task.assignee_id ? usersById.get(task.assignee_id) : undefined}
       stages={stages}
+      customFields={project.custom_fields}
       selected={task.id === openTaskId}
       focused={task.id === focusedTaskId}
       compact={compact}
@@ -1193,6 +1204,25 @@ export function TaskBoardPage() {
               ))}
             </select>
           )}
+          {(project.custom_fields ?? [])
+            .filter((cf) => cf.kind === "select" && cf.options.length > 0)
+            .map((cf) => (
+              <select
+                key={cf.key}
+                className="filter-select"
+                value={params.get(`cf_${cf.key}`) ?? ""}
+                onChange={(e) => setParam(`cf_${cf.key}`, e.target.value)}
+                aria-label={`${cf.name} 필터`}
+              >
+                <option value="">모든 {cf.name}</option>
+                <option value="none">{cf.name} 미지정</option>
+                {cf.options.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            ))}
           <select className="filter-select" value={dueFilter} onChange={(e) => setParam("due", e.target.value)} aria-label="마감일 필터">
             <option value="">모든 일정</option>
             <option value="overdue">마감 지남</option>

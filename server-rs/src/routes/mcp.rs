@@ -1101,6 +1101,7 @@ fn dispatch_tool(state: &AppState, claims: &McpTokenClaims, name: &str, args: &V
                 deleted_at: None,
                 deleted_by: None,
                 via_client: via.clone(),
+                custom_values: HashMap::new(),
             };
             ctx.db().tasks.create(&t).map_err(|_| "DB 오류".to_string())?;
             record_created(ctx.db(), &t, &user.id, via);

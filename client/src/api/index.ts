@@ -10,6 +10,7 @@ import type {
   AutomationRuleUpdate,
   Comment,
   ConsentRequest,
+  CustomFieldDef,
   CustomWikiTemplate,
   CustomWikiTemplateCreate,
   CustomWikiTemplateUpdate,
@@ -45,6 +46,8 @@ import type {
   ProjectCreate,
   ProjectGraph,
   ProjectInsights,
+  ProjectStatusUpdate,
+  ProjectStatusUpdateCreate,
   ProjectTaskLink,
   ProjectUpdate,
   ProjectWebhook,
@@ -122,6 +125,12 @@ export const projectsApi = {
   remove: (id: string) => http.delete(`/projects/${id}`),
   transferOwnership: (id: string, newOwnerUserId: string) =>
     http.post<Project>(`/projects/${id}/transfer-ownership`, { new_owner_user_id: newOwnerUserId }),
+  saveCustomFields: (id: string, fields: CustomFieldDef[]) =>
+    http.put<Project>(`/projects/${id}/custom-fields`, { fields }),
+  listUpdates: (id: string) => http.get<ProjectStatusUpdate[]>(`/projects/${id}/updates`),
+  createUpdate: (id: string, body: ProjectStatusUpdateCreate) =>
+    http.post<ProjectStatusUpdate>(`/projects/${id}/updates`, body),
+  removeUpdate: (id: string, updateId: string) => http.delete(`/projects/${id}/updates/${updateId}`),
   auditLogs: (id: string, action?: string) => {
     const qs = action ? `?${new URLSearchParams({ action })}` : "";
     return http.get<AuditLog[]>(`/projects/${id}/audit-logs${qs}`);

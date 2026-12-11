@@ -16,6 +16,16 @@ export interface TokenResponse {
   user: User;
 }
 
+export type CustomFieldKind = "select" | "text" | "number";
+
+export interface CustomFieldDef {
+  id: string;
+  key: string;
+  name: string;
+  kind: CustomFieldKind;
+  options: string[];
+}
+
 export interface Project {
   id: string;
   key: string; // 일감 번호 접두어 (MW → MW-1)
@@ -23,6 +33,7 @@ export interface Project {
   description: string;
   created_by: string;
   task_seq: number;
+  custom_fields?: CustomFieldDef[];
   my_permissions: Permission[]; // 내 권한 (응답 전용)
   is_owner: boolean; // 내가 만든 프로젝트인지
   created_at: string;
@@ -280,6 +291,7 @@ export interface Task {
   watcher_ids?: string[]; // 일감 구독자(워처) ID 목록
   created_by: string; // 보고자
   via_client?: string | null; // MCP AI 에이전트 출처
+  custom_values?: Record<string, string | number | null>;
   created_at: string;
   updated_at: string;
 }
@@ -919,4 +931,31 @@ export interface AutomationLog {
   task_key: string;
   summary: string;
   created_at: string;
+}
+
+// ---------------------------------------------------------------- MW-52: 프로젝트 상태 업데이트 (Pulse)
+
+export type PulseHealth = "on_track" | "at_risk" | "off_track";
+
+export interface ProjectStatusUpdate {
+  id: string;
+  project_id: string;
+  author_id: string;
+  health: PulseHealth;
+  milestone_id: string | null;
+  summary: string;
+  completed_count: number;
+  completed_keys: string[];
+  in_progress_count: number;
+  webhook_sent: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectStatusUpdateCreate {
+  health: PulseHealth;
+  milestone_id?: string | null;
+  summary: string;
+  days_window?: number;
+  send_webhook?: boolean;
 }

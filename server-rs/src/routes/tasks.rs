@@ -571,6 +571,7 @@ async fn create_task(
         deleted_at: None,
         deleted_by: None,
         via_client: None,
+        custom_values: body.custom_values,
     };
     state.db.tasks.create(&task)?;
     record_created(&state.db, &task, &user.id, None);
@@ -880,6 +881,9 @@ async fn update_task(
     if let Some(Some(cl)) = body.checklist {
         updated.checklist = cl;
     }
+    if let Some(cv) = body.custom_values {
+        updated.custom_values = cv;
+    }
 
     validate_dates(updated.start_date, updated.due_date)?;
     updated.updated_at = utcnow();
@@ -1124,6 +1128,7 @@ async fn duplicate_task(
         deleted_at: None,
         deleted_by: None,
         via_client: None,
+        custom_values: task.custom_values.clone(),
     };
     state.db.tasks.create(&copy)?;
     record_created(&state.db, &copy, &user.id, None);

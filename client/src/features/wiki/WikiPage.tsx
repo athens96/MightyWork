@@ -113,6 +113,8 @@ export function WikiPage() {
   const [shareBusy, setShareBusy] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [shareExpiryDays, setShareExpiryDays] = useState<number>(0);
+  const [splitPageId, setSplitPageId] = useState<string | null>(null);
+  const [splitPage, setSplitPage] = useState<WikiPageType | null>(null);
   const [inlineComposer, setInlineComposer] = useState<{ quote: string; top: number; left: number; body: string } | null>(null);
   const [inlineBusy, setInlineBusy] = useState(false);
   const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null);
@@ -246,6 +248,31 @@ export function WikiPage() {
     });
     await reloadTree();
     navigate(`${basePath}/${created.id}`, { state: { edit: true } });
+  };
+
+  // MW-52: 좌/우 분할 문서 보기(Split Pane) 보조 문서 로드
+  useEffect(() => {
+    if (!splitPageId) {
+      setSplitPage(null);
+      return;
+    }
+    let active = true;
+    wikiApi.get(project.id, splitPageId).then(
+      (p) => active && setSplitPage(p),
+      () => active && setSplitPage(null),
+    );
+    return () => {
+      active = false;
+    };
+  }, [project.id, splitPageId]);
+
+  const toggleSplitPane = () => {
+    if (splitPageId) {
+      setSplitPageId(null);
+      return;
+    }
+    const other = pages.find((p) => p.id !== page?.id) ?? pages[0];
+    if (other) setSplitPageId(other.id);
   };
 
   // MW-49: [[문서#헤딩]] 섹션 앵커 이동 시 해당 헤딩으로 스크롤
@@ -823,6 +850,11 @@ export function WikiPage() {
             users={members}
             basePath={basePath}
             projectId={project.id}
+            canEdit={canEdit}
+            onChangeStatus={async (id, status) => {
+              await wikiApi.update(project.id, id, { status });
+              await reloadTree();
+            }}
             refreshing={refreshing}
             lastUpdated={lastUpdated}
             onRefresh={refresh}
@@ -879,6 +911,17 @@ export function WikiPage() {
               >
                 {focusMode ? "집중 해제" : "집중 보기"}
               </button>
+              {pages.length > 1 && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${splitPageId ? "btn-accent" : "btn-ghost"}`}
+                  aria-pressed={Boolean(splitPageId)}
+                  onClick={toggleSplitPane}
+                  title="두 위키 문서를 좌/우 나란히 비교 보기 (Split Pane)"
+                >
+                  {splitPageId ? "분할 닫기" : "분할 보기"}
+                </button>
+              )}
               <ExportMenu projectId={project.id} pageId={page.id} hasChildren={pages.some((p) => p.parent_id === page.id)} />
               {canEdit && (
                 <div className="menu-anchor">
@@ -1056,6 +1099,7 @@ export function WikiPage() {
                 </button>
               )}
             </div>
+            <div className={splitPageId ? "wiki-split-layout" : undefined}>
             <div className="wiki-doc">
               <h1 className="wiki-doc-title">{page.title}</h1>
               <p className="wiki-doc-meta">
@@ -1331,6 +1375,50 @@ export function WikiPage() {
                   setComments((prev) => prev.map((c) => (c.id === id ? updated : c)));
                 }}
               />
+            </div>
+            {splitPageId && (
+              <aside className="wiki-split-pane" aria-label="분할 문서 보기">
+                <header className="wiki-split-head">
+                  <select
+                    className="wiki-split-select"
+                    aria-label="오른쪽 분할 문서 선택"
+                    value={splitPageId}
+                    onChange={(e) => setSplitPageId(e.target.value)}
+                  >
+                    {pages.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                  <Link to={`${basePath}/${splitPageId}`} className="btn btn-sm btn-ghost">
+                    열기 →
+                  </Link>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSplitPageId(null)} title="분할 보기 닫기">
+                    ×
+                  </button>
+                </header>
+                <div className="wiki-split-content">
+                  {splitPage ? (
+                    <>
+                      <h2 className="wiki-doc-title" style={{ fontSize: 20, marginTop: 0 }}>
+                        {splitPage.title}
+                      </h2>
+                      <PropertiesBar page={splitPage} users={members} basePath={basePath} />
+                      {splitPage.content ? (
+                        <Markdown links={resolver} projectKey={project.key} embedVisited={[splitPage.id]}>
+                          {splitPage.content}
+                        </Markdown>
+                      ) : (
+                        <p className="muted">내용 없음</p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="muted">문서를 불러오는 중…</p>
+                  )}
+                </div>
+              </aside>
+            )}
             </div>
           </>
         )}
