@@ -26,6 +26,7 @@ interface Props {
   onToggleSelect?: (taskId: string) => void;
   onToggleAll?: (checked: boolean, visibleIds: string[]) => void;
   onMoveStage: (taskId: string, stage: PipelineStage) => void;
+  onHoverTask?: (taskId: string | null) => void;
 }
 
 /** 일감 리스트(표) 뷰 — 단계/우선순위/작업자/마일스톤/사이클 그룹 아코디언 + 완료 월별 묶기 + 컴팩트 모드 */
@@ -46,6 +47,7 @@ export function TaskListView({
   onToggleSelect,
   onToggleAll,
   onMoveStage,
+  onHoverTask,
 }: Props) {
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [expandedBuckets, setExpandedBuckets] = useState<Set<string>>(() => new Set());
@@ -143,6 +145,8 @@ export function TaskListView({
         key={t.id}
         data-task-id={t.id}
         className={`${isChecked ? "is-checked" : ""} ${focusedTaskId === t.id ? "is-kbd-focus" : ""} ${prioClass} ${due === "overdue" ? "is-overdue" : ""}`}
+        onMouseEnter={onHoverTask ? () => onHoverTask(t.id) : undefined}
+        onMouseLeave={onHoverTask ? () => onHoverTask(null) : undefined}
       >
         {selectable && (
           <td className="nowrap">

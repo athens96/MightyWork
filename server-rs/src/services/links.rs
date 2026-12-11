@@ -177,6 +177,40 @@ pub fn backlinks(pages: &[WikiPage], target_page_id: &str) -> Vec<WikiPage> {
         .collect()
 }
 
+/// 대상 문서를 링크(`[[제목]]` 또는 `[[별칭|표시]]`)한 주변 문맥 스니펫을 추출한다 (코드 블록 제외).
+pub fn backlink_snippets(
+    md: &str,
+    by_title: &HashMap<String, WikiPage>,
+    target_page_id: &str,
+    width: usize,
+    limit: usize,
+) -> Vec<String> {
+    let mut spans: Vec<(usize, usize, String)> = Vec::new();
+    let mut scan_chunk = |base: usize, chunk: &str| {
+        for caps in wiki_link_re().captures_iter(chunk) {
+            let raw_target = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+            if by_title
+                .get(&norm_title(raw_target))
+                .is_some_and(|p| p.id == target_page_id)
+            {
+                let m = caps.get(0).unwrap();
+                spans.push((base + m.start(), base + m.end(), m.as_str().to_string()));
+            }
+        }
+    };
+    let mut last = 0;
+    for m in code_re().find_iter(md) {
+        if m.start() > last {
+            scan_chunk(last, &md[last..m.start()]);
+        }
+        last = m.end();
+    }
+    if last < md.len() {
+        scan_chunk(last, &md[last..]);
+    }
+    mention_snippets(md, &spans, width, limit)
+}
+
 pub fn pages_mentioning_task(db: &Database, project: &Project, task: &Task) -> ApiResult<Vec<WikiPage>> {
     let pages = project_pages(db, &project.id)?;
     Ok(pages
@@ -336,4 +370,49 @@ pub fn resolve_links(
     }
     result.push_str(&replace_chunk(&md[last..]));
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::utcnow;
+
+    fn sample_page(id: &str, title: &str, aliases: &[&str], content: &str) -> WikiPage {
+        let now = utcnow();
+        WikiPage {
+            id: id.into(),
+            project_id: "p1".into(),
+            title: title.into(),
+            content: content.into(),
+            parent_id: None,
+            aliases: aliases.iter().map(|s| (*s).into()).collect(),
+            page_type: None,
+            status: None,
+            owner_id: None,
+            tags: vec![],
+            created_by: "u1".into(),
+            updated_by: "u1".into(),
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+            deleted_by: None,
+        }
+    }
+
+    #[test]
+    fn extracts_backlink_context_snippets_skipping_code() {
+        let target = sample_page("t1", "인증 아키텍처", &["SSO"], "본문");
+        let source = sample_page(
+            "s1",
+            "설계 메모",
+            &[],
+            "코드 안 `[[인증 아키텍처]]` 는 무시되고, 실제 본문에서 [[SSO|로그인 구조]] 를 참고합니다.",
+        );
+        let pages = vec![target.clone(), source.clone()];
+        let by_title = pages_by_title(&pages);
+        let snips = backlink_snippets(&source.content, &by_title, &target.id, 30, 3);
+        assert_eq!(snips.len(), 1);
+        assert!(snips[0].contains("[[SSO|로그인 구조]]"));
+        assert!(!snips[0].contains("코드 안"));
+    }
 }

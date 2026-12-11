@@ -346,9 +346,13 @@ export interface TaskRef {
   stage: PipelineStage;
 }
 
+export interface BacklinkSummary extends WikiPageSummary {
+  snippets?: string[];
+}
+
 export interface PageLinks {
   outgoing: { title: string; page_id: string | null }[]; // 이 문서가 링크한 문서 (없는 페이지는 null)
-  backlinks: WikiPageSummary[]; // 이 문서를 링크한 문서
+  backlinks: BacklinkSummary[]; // 이 문서를 링크한 문서 (문맥 스니펫 포함)
   tasks: TaskRef[]; // 이 문서가 언급한 일감
   missing_tasks: number[];
 }

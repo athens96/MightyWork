@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { attachmentsApi, membersApi, tasksApi, wikiApi } from "../../api";
 import { ApiError, saveBlob } from "../../api/http";
 import { useAuth } from "../../auth/AuthContext";
-import type { Attachment, LocalGraph, PageLinks, UnlinkedMention, User, WikiComment, WikiPage as WikiPageType, WikiPageSummary } from "../../types";
+import type { Attachment, LocalGraph, PageLinks, Task, UnlinkedMention, User, WikiComment, WikiPage as WikiPageType, WikiPageSummary } from "../../types";
 import { LocalGraphView } from "./LocalGraphView";
 import { ExportMenu } from "./ExportMenu";
 import { PropertiesBar, PropertiesEditor } from "./pageProps";
@@ -39,6 +39,7 @@ import { extractImageFile, insertUploadedImage } from "../../lib/editorUpload";
 import { timeAgo, todayYmd } from "../../lib/time";
 import { useAutoRefresh } from "../../lib/useAutoRefresh";
 import { useLinkResolver } from "../../lib/useLinkResolver";
+import { invalidateWikiPreview } from "../../lib/wikiPreviewCache";
 import { decidePageSyncAction, planWikiRefresh } from "../../lib/wikiRefresh";
 import { collectDescendantIds, WIKI_TEMPLATES, type WikiTemplate } from "../../lib/wikiTemplates";
 import { injectTaskKeyIntoChecklist, injectTaskKeyIntoSelection } from "../../lib/wikiToTask";
@@ -57,6 +58,7 @@ export function WikiPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [pages, setPages] = useState<WikiPageSummary[]>([]);
+  const [projectTasks, setProjectTasks] = useState<Task[]>([]);
   const [page, setPage] = useState<WikiPageType | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Draft>(toDraft(null));
@@ -148,6 +150,7 @@ export function WikiPage() {
   useEffect(() => {
     reloadTree();
     membersApi.list(project.id).then((m) => setMembers(m.flatMap((x) => (x.user ? [x.user] : []))), () => {});
+    tasksApi.list(project.id).then(setProjectTasks, () => {});
   }, [reloadTree, project.id]);
 
   // 새 페이지 생성 직후에는 navigate state 로 편집 모드 진입
@@ -216,7 +219,11 @@ export function WikiPage() {
     },
     [project.id], // createPage 는 project 에만 의존
   );
-  const resolver = useLinkResolver(project, { pages, onMissing: canCreate ? onMissing : undefined });
+  const resolver = useLinkResolver(project, {
+    pages,
+    tasks: projectTasks,
+    onMissing: canCreate ? onMissing : undefined,
+  });
 
   const reloadLinks = useCallback(
     (id: string) =>
@@ -477,6 +484,7 @@ export function WikiPage() {
     try {
       const payload = force ? currentDraft : { ...currentDraft, expected_updated_at: page.updated_at };
       const updated = await wikiApi.update(project.id, page.id, payload);
+      invalidateWikiPreview(project.id, updated.id);
       if (draftKey) clearDraft(draftKey);
       setPendingDraft(null);
       setPage(updated);
@@ -1060,6 +1068,17 @@ export function WikiPage() {
                   >
                     + 토글
                   </button>
+                  <button
+                    type="button"
+                    className="md-tool-btn"
+                    title="Mermaid 다이어그램 삽입 (```mermaid)"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() =>
+                      crepeRef.current?.insertMarkdown("```mermaid\nflowchart LR\n  A[요청] --> B[처리] --> C[완료]\n```")
+                    }
+                  >
+                    + 다이어그램
+                  </button>
                 </div>
               )}
             </div>
@@ -1068,7 +1087,10 @@ export function WikiPage() {
                 <WikiCrepeEditor
                   ref={crepeRef}
                   projectId={project.id}
+                  projectKey={project.key}
                   pageId={page.id}
+                  pages={pages}
+                  tasks={projectTasks}
                   value={draft.content}
                   syncSeq={editorSyncSeq}
                   canUpload={canCreate}
@@ -1253,12 +1275,23 @@ function Connections({
         </p>
       )}
       {links.backlinks.length > 0 && (
-        <div className="conn-group">
+        <div className="conn-group backlinks-list">
           <span className="conn-label">이 문서를 링크한 문서 {links.backlinks.length}</span>
           {links.backlinks.map((b) => (
-            <Link key={b.id} to={`${basePath}/${b.id}`} className="conn-chip">
-              ← {b.title}
-            </Link>
+            <div key={b.id} className="backlink-item">
+              <Link to={`${basePath}/${b.id}`} className="conn-chip">
+                ← {b.title}
+              </Link>
+              {b.snippets && b.snippets.length > 0 && (
+                <div className="backlink-snippets">
+                  {b.snippets.map((s, i) => (
+                    <p key={i} className="mention-snippet">
+                      {highlightNames(s, names)}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
         </div>
       )}

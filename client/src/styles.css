@@ -2820,3 +2820,597 @@ body.mw-focus-mode .project-head {
     padding: 16px 14px 36px 36px;
   }
 }
+
+/* ==========================================================================
+   MW-43: 코드 블록 복사 · Mermaid 다이어그램 · 이미지/다이어그램 라이트박스
+   ========================================================================== */
+.md-code-wrap {
+  position: relative;
+  margin: 12px 0;
+}
+.md-code-wrap pre {
+  margin: 0 !important;
+  padding-top: 34px !important;
+}
+.md-code-bar {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 2;
+}
+.md-code-lang {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: rgba(216, 222, 234, 0.72);
+}
+.md-code-btn {
+  pointer-events: auto;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e6ebf5;
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.md-code-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+.md-mermaid-card {
+  margin: 14px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-block);
+  background: var(--card-raised);
+  overflow: hidden;
+}
+.md-mermaid-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+.md-mermaid-bar .md-code-btn {
+  border-color: var(--line);
+  background: var(--card-raised);
+  color: var(--ink2);
+}
+.md-mermaid-bar .md-code-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.md-mermaid-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.md-mermaid-canvas {
+  padding: 18px 16px;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+  cursor: zoom-in;
+  background: var(--card);
+}
+.md-mermaid-canvas svg {
+  max-width: 100%;
+  height: auto;
+}
+.md-mermaid-loading {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 12.5px;
+}
+.md-mermaid-fallback {
+  padding: 10px 12px;
+}
+.md-mermaid-error {
+  font-size: 12px;
+  color: var(--err-text);
+  background: var(--err-soft);
+  padding: 6px 10px;
+  border-radius: 6px;
+  margin-bottom: 8px;
+}
+.md-zoomable-img {
+  cursor: zoom-in;
+  transition: opacity 0.12s ease;
+}
+.md-zoomable-img:hover {
+  opacity: 0.94;
+}
+.media-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(8, 12, 22, 0.86);
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+}
+.media-lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(15, 20, 32, 0.9);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  color: #eef1f7;
+}
+.media-lightbox-caption {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-lightbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.media-lightbox-stage {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.media-lightbox-stage.is-zoomed {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.media-lightbox-img {
+  max-width: 92vw;
+  max-height: 82vh;
+  border-radius: 8px;
+  box-shadow: 0 12px 42px rgba(0, 0, 0, 0.5);
+  cursor: zoom-in;
+}
+.media-lightbox-img.is-zoomed {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+.media-lightbox-svg {
+  background: var(--card);
+  padding: 24px;
+  border-radius: 10px;
+  max-width: 92vw;
+  max-height: 82vh;
+  overflow: auto;
+  box-shadow: 0 12px 42px rgba(0, 0, 0, 0.45);
+}
+.media-lightbox-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+.media-lightbox-svg.is-zoomed {
+  max-width: none;
+  max-height: none;
+}
+.media-lightbox-svg.is-zoomed svg {
+  min-width: 960px;
+  max-width: none;
+}
+
+/* ==========================================================================
+   MW-44: MW-n 스마트 칩 · [[문서]] 호버 미리보기 · 백링크 문맥 스니펫
+   ========================================================================== */
+.markdown a.issue-smart-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(360px, 90%);
+  padding: 1px 8px 1px 6px;
+  margin: 0 2px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card-raised);
+  color: var(--ink);
+  font-size: 0.88em;
+  line-height: 1.5;
+  text-decoration: none;
+  vertical-align: baseline;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.markdown a.issue-smart-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.smart-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--stop);
+}
+.smart-chip-dot.stage-todo {
+  background: var(--ink3);
+}
+.smart-chip-dot.stage-in_progress {
+  background: var(--run);
+}
+.smart-chip-dot.stage-review {
+  background: var(--agent);
+}
+.smart-chip-dot.stage-qa {
+  background: var(--wait);
+}
+.smart-chip-dot.stage-done {
+  background: var(--done);
+}
+.smart-chip-key {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: 0.92em;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.smart-chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink2);
+  font-size: 0.94em;
+}
+.link-hover-card {
+  position: fixed;
+  z-index: 1050;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 11px 13px;
+  box-shadow: 0 10px 30px rgb(var(--shadow-color) / 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.link-hover-card.is-above {
+  transform: translateY(-100%);
+}
+[data-theme="dark"] .link-hover-card {
+  background: var(--card-raised);
+}
+.hover-card-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.hover-card-time {
+  margin-left: auto;
+  font-size: 11px;
+}
+.hover-card-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+  line-height: 1.38;
+}
+.hover-card-excerpt {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink2);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hover-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--ink2);
+}
+.hover-card-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.backlinks-list {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.backlink-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card-raised);
+}
+.backlink-snippets {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 6px;
+}
+
+/* ==========================================================================
+   MW-45: Crepe WYSIWYG 인라인 자동완성([[ · MW-) 및 콜아웃·링크 시각 강조
+   ========================================================================== */
+.wiki-crepe-host .milkdown .ProseMirror .crepe-wikilink-deco {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-weight: 500;
+}
+.wiki-crepe-host .milkdown .ProseMirror .crepe-taskref-deco {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  font-weight: 600;
+  color: var(--task-text);
+  background: color-mix(in srgb, var(--task) 14%, transparent);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout {
+  border-radius: 0 8px 8px 0;
+  padding: 10px 14px 10px 18px;
+  margin: 10px 0;
+  background: var(--run-soft);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-note::before {
+  background: var(--run);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-tip {
+  background: var(--done-soft);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-tip::before {
+  background: var(--done);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-important {
+  background: color-mix(in srgb, var(--agent) 13%, transparent);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-important::before {
+  background: var(--agent);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-warning {
+  background: var(--wait-soft);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-warning::before {
+  background: var(--wait);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-caution {
+  background: var(--err-soft);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-caution::before {
+  background: var(--err);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-toggle {
+  background: var(--card-raised);
+}
+.wiki-crepe-host .milkdown .ProseMirror blockquote.crepe-callout-toggle::before {
+  background: var(--ink3);
+}
+.wiki-crepe-host .milkdown .ProseMirror .crepe-callout-badge {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+.wiki-crepe-host .milkdown .ProseMirror .crepe-badge-tip {
+  color: var(--done-text);
+}
+.wiki-crepe-host .milkdown .ProseMirror .crepe-badge-important {
+  color: var(--agent-text);
+}
+.wiki-crepe-host .milkdown .ProseMirror .crepe-badge-warning {
+  color: var(--wait-text);
+}
+.wiki-crepe-host .milkdown .ProseMirror .crepe-badge-caution {
+  color: var(--err-text);
+}
+.crepe-inline-suggest {
+  position: fixed;
+  z-index: 1080;
+  width: 300px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgb(var(--shadow-color) / 0.22);
+  overflow: hidden;
+}
+.crepe-inline-suggest.is-above {
+  transform: translateY(-100%);
+}
+[data-theme="dark"] .crepe-inline-suggest {
+  background: var(--card-raised);
+}
+.crepe-suggest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink2);
+  border-bottom: 1px solid var(--line);
+  background: var(--card-raised);
+}
+[data-theme="dark"] .crepe-suggest-head {
+  background: var(--page);
+}
+.crepe-suggest-list {
+  max-height: 230px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.crepe-suggest-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.crepe-suggest-item.is-active,
+.crepe-suggest-item:hover {
+  background: var(--accent-soft);
+}
+.crepe-suggest-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crepe-suggest-meta {
+  font-size: 11px;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   MW-46: 이슈 보드 즉시 단축키 팝오버 (S/P/A/L/V/D) & 실행 취소 토스트 (⌘Z)
+   ========================================================================== */
+.quick-action-pop {
+  position: fixed;
+  z-index: 1090;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgb(var(--shadow-color) / 0.24);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+[data-theme="dark"] .quick-action-pop {
+  background: var(--card-raised);
+}
+.quick-action-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  background: var(--card-raised);
+}
+[data-theme="dark"] .quick-action-head {
+  background: var(--page);
+}
+.quick-action-input {
+  margin: 8px 8px 2px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-search);
+  background: var(--page);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.quick-action-list {
+  padding: 5px;
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.quick-action-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.quick-action-item.is-active,
+.quick-action-item:hover {
+  background: var(--accent-soft);
+}
+.quick-action-item.is-current {
+  font-weight: 600;
+}
+.quick-action-date {
+  padding: 6px 6px 4px;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+}
+.quick-action-date input {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--page);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1120;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 10px 30px rgb(var(--shadow-color) / 0.28);
+  max-width: min(560px, 92vw);
+}
+[data-theme="dark"] .undo-toast {
+  background: var(--card-raised);
+}
+.undo-toast-msg {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.undo-toast-close {
+  width: 24px;
+  height: 24px;
+  font-size: 16px;
+}

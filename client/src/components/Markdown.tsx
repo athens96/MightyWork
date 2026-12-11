@@ -1,4 +1,15 @@
-import { cloneElement, isValidElement, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  cloneElement,
+  isValidElement,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { Link } from "react-router-dom";
 import remarkGfm from "remark-gfm";
@@ -8,11 +19,26 @@ import { requestFile } from "../api/http";
 import { parseCalloutHeader, parseToggleHeader, slugifyHeading, type HeadingItem } from "../lib/markdownHelpers";
 import { hasTaskKey } from "../lib/wikiToTask";
 import { MISSING_PREFIX, remarkWikiLinks, type LinkResolver } from "../lib/wikilinks";
+import { LinkHoverCard, type HoverCardTarget } from "./LinkHoverCard";
+import { MediaLightbox, type LightboxMedia } from "./MediaLightbox";
+
+const MermaidBlock = lazy(() => import("./MermaidBlock"));
 
 const ATTACHMENT_RE = /^\/api(\/projects\/[^/]+\/attachments\/[^/]+)$/;
+const LANG_RE = /language-([a-zA-Z0-9_+-]+)/;
 
-/** 인증이 필요한 프로젝트 첨부 이미지는 Bearer 토큰으로 받아 Blob URL 로 표시 */
-function AuthImage({ src = "", alt = "", title }: { src?: string; alt?: string; title?: string }) {
+/** 인증이 필요한 프로젝트 첨부 이미지는 Bearer 토큰으로 받아 Blob URL 로 표시 · 클릭 시 라이트박스 확대 */
+function AuthImage({
+  src = "",
+  alt = "",
+  title,
+  onOpenLightbox,
+}: {
+  src?: string;
+  alt?: string;
+  title?: string;
+  onOpenLightbox?: (media: LightboxMedia) => void;
+}) {
   const match = ATTACHMENT_RE.exec(src);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
 
@@ -35,10 +61,25 @@ function AuthImage({ src = "", alt = "", title }: { src?: string; alt?: string; 
     };
   }, [match?.[1]]);
 
-  if (match) {
-    return blobUrl ? <img src={blobUrl} alt={alt} title={title} loading="lazy" /> : <span className="muted">[{alt || "이미지 불러오는 중…"}]</span>;
+  const resolvedSrc = match ? blobUrl : src;
+  if (match && !resolvedSrc) {
+    return <span className="muted">[{alt || "이미지 불러오는 중…"}]</span>;
   }
-  return <img src={src} alt={alt} title={title} loading="lazy" />;
+
+  return (
+    <img
+      src={resolvedSrc ?? ""}
+      alt={alt}
+      title={title || "클릭해 크게 보기"}
+      loading="lazy"
+      className={onOpenLightbox ? "md-zoomable-img" : undefined}
+      onClick={
+        onOpenLightbox && resolvedSrc
+          ? () => onOpenLightbox({ kind: "image", src: resolvedSrc, alt, title })
+          : undefined
+      }
+    />
+  );
 }
 
 function extractNodeText(node: ReactNode): string {
@@ -46,6 +87,52 @@ function extractNodeText(node: ReactNode): string {
   if (Array.isArray(node)) return node.map(extractNodeText).join("");
   if (isValidElement<{ children?: ReactNode }>(node)) return extractNodeText(node.props.children);
   return "";
+}
+
+/** 코드 블록 래퍼: ```mermaid 는 지연 로드 다이어그램으로, 일반 코드는 원클릭 복사 버튼과 함께 표시 */
+function CodeBlockPre({
+  children,
+  onExpandSvg,
+}: {
+  children: ReactNode;
+  onExpandSvg?: (svgHtml: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const codeChild = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children : null;
+  const className = codeChild?.props.className ?? "";
+  const langMatch = LANG_RE.exec(className);
+  const lang = langMatch?.[1]?.toLowerCase() ?? "";
+  const rawCode = extractNodeText(codeChild ? codeChild.props.children : children).replace(/\n$/, "");
+
+  if (lang === "mermaid") {
+    return (
+      <Suspense fallback={<div className="md-mermaid-card md-mermaid-loading muted">다이어그램 불러오는 중…</div>}>
+        <MermaidBlock code={rawCode} onExpand={onExpandSvg} />
+      </Suspense>
+    );
+  }
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(rawCode);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // 클립보드 권한 거부 시 무시
+    }
+  };
+
+  return (
+    <div className="md-code-wrap">
+      <div className="md-code-bar">
+        {lang && <span className="md-code-lang">{lang}</span>}
+        <button type="button" className="md-code-btn" onClick={copy} title="코드 복사">
+          {copied ? "복사됨 ✓" : "복사"}
+        </button>
+      </div>
+      <pre>{children}</pre>
+    </div>
+  );
 }
 
 /** 콜아웃 blockquote(첫 줄이 [!NOTE] 등) 변환 */
@@ -99,11 +186,18 @@ function renderBlockquote(children: ReactNode) {
   return <blockquote>{children}</blockquote>;
 }
 
+interface RenderHooks {
+  onOpenLightbox: (media: LightboxMedia) => void;
+  onHoverEnter: (target: HoverCardTarget) => void;
+  onHoverLeave: () => void;
+}
+
 function makeComponents(
   resolver: LinkResolver | undefined,
   onConvertChecklistItem: ((text: string) => void) | undefined,
   projectKey: string | undefined,
   seenHeadings: Map<string, number>,
+  hooks: RenderHooks,
 ): Components {
   const headingId = (children: ReactNode) => slugifyHeading(extractNodeText(children).trim(), seenHeadings);
 
@@ -112,7 +206,16 @@ function makeComponents(
     h2: ({ children }) => <h2 id={headingId(children)}>{children}</h2>,
     h3: ({ children }) => <h3 id={headingId(children)}>{children}</h3>,
     blockquote: ({ children }) => renderBlockquote(children),
-    img: ({ src, alt, title }) => <AuthImage src={src} alt={alt} title={title} />,
+    pre: ({ children }) => (
+      <CodeBlockPre
+        onExpandSvg={(svgHtml) => hooks.onOpenLightbox({ kind: "svg", html: svgHtml, title: "Mermaid 다이어그램" })}
+      >
+        {children}
+      </CodeBlockPre>
+    ),
+    img: ({ src, alt, title }) => (
+      <AuthImage src={src} alt={alt} title={title} onOpenLightbox={hooks.onOpenLightbox} />
+    ),
     li: ({ className, children, ...rest }) => {
       const isTaskItem = typeof className === "string" && className.includes("task-list-item");
       const text = isTaskItem && onConvertChecklistItem ? extractNodeText(children).replace(/\s+/g, " ").trim() : "";
@@ -133,7 +236,8 @@ function makeComponents(
         </li>
       );
     },
-    a: ({ href = "", title, className, children }) => {
+    a: ({ href = "", title, className, children, ...rest }) => {
+      const extra = rest as Record<string, unknown>;
       // [[없는 페이지]] — 생성 권한이 있으면 클릭해서 바로 만들기
       if (href.startsWith(MISSING_PREFIX)) {
         const pageTitle = decodeURIComponent(href.slice(MISSING_PREFIX.length));
@@ -147,6 +251,59 @@ function makeComponents(
           </span>
         );
       }
+
+      // MW-n 일감 스마트 칩 (상태 점 + 일감 키 + 짧은 제목 + 호버 상세 카드)
+      const taskNumRaw = extra["data-task-num"];
+      if (typeof taskNumRaw === "string" && resolver) {
+        const taskInfo = resolver.task(Number(taskNumRaw));
+        if (taskInfo) {
+          return (
+            <Link
+              to={href}
+              className={`issue-smart-chip stage-${taskInfo.stage}`}
+              onMouseEnter={(e) =>
+                hooks.onHoverEnter({
+                  kind: "task",
+                  projectKey: resolver.projectKey,
+                  task: { ...taskInfo, number: taskInfo.number ?? Number(taskNumRaw) },
+                  rect: e.currentTarget.getBoundingClientRect(),
+                })
+              }
+              onMouseLeave={hooks.onHoverLeave}
+              onClick={hooks.onHoverLeave}
+            >
+              <span className={`smart-chip-dot stage-${taskInfo.stage}`} aria-hidden="true" />
+              <span className="smart-chip-key">{children}</span>
+              <span className="smart-chip-title">{taskInfo.title}</span>
+            </Link>
+          );
+        }
+      }
+
+      // [[위키링크]] 내부 링크 + 호버 미리보기 카드
+      const wikiIdRaw = extra["data-wiki-id"];
+      if (typeof wikiIdRaw === "string" && resolver && href.startsWith("/")) {
+        return (
+          <Link
+            to={href}
+            className={className}
+            onMouseEnter={(e) =>
+              hooks.onHoverEnter({
+                kind: "wiki",
+                projectId: resolver.projectId,
+                pageId: wikiIdRaw,
+                summary: resolver.page?.(wikiIdRaw),
+                rect: e.currentTarget.getBoundingClientRect(),
+              })
+            }
+            onMouseLeave={hooks.onHoverLeave}
+            onClick={hooks.onHoverLeave}
+          >
+            {children}
+          </Link>
+        );
+      }
+
       // 앱 내부 링크는 새로고침 없이 이동
       if (href.startsWith("/")) {
         return (
@@ -200,7 +357,7 @@ export function TableOfContents({ headings }: { headings: HeadingItem[] }) {
 }
 
 /**
- * GitHub 스타일 마크다운 렌더러 (표, 체크리스트, 콜아웃, 헤딩 앵커, 코드 하이라이트).
+ * GitHub 스타일 마크다운 렌더러 (표, 체크리스트, 콜아웃, 헤딩 앵커, 코드 하이라이트·복사, Mermaid 지연 렌더, 라이트박스, 스마트 칩·호버 미리보기).
  * links 를 넘기면 [[페이지]] 위키 링크와 일감 키(KEY-12)를 링크로 바꾼다.
  * 원시 HTML 은 렌더링하지 않는다(XSS 방지) — react-markdown 기본 동작.
  */
@@ -217,15 +374,93 @@ export function Markdown({
   onConvertChecklistItem?: (text: string) => void;
   projectKey?: string;
 }) {
+  const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
+  const [hoverTarget, setHoverTarget] = useState<HoverCardTarget | null>(null);
+  const openTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearTimers, [clearTimers]);
+
+  const onHoverEnter = useCallback(
+    (target: HoverCardTarget) => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = window.setTimeout(() => {
+        setHoverTarget(target);
+        openTimerRef.current = null;
+      }, 240);
+    },
+    [],
+  );
+
+  const onHoverKeepOpen = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const onHoverLeave = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(() => {
+      setHoverTarget(null);
+      closeTimerRef.current = null;
+    }, 150);
+  }, []);
+
+  const hooksRef = useRef<RenderHooks>({
+    onOpenLightbox: setLightbox,
+    onHoverEnter,
+    onHoverLeave,
+  });
+  hooksRef.current = {
+    onOpenLightbox: setLightbox,
+    onHoverEnter,
+    onHoverLeave,
+  };
+
   const remarkPlugins = useMemo(() => (links ? [remarkGfm, remarkWikiLinks(links)] : [remarkGfm]), [links]);
-  // 매 렌더 패스마다 헤딩 ID 중복 카운터를 초기화해 extractHeadings 와 1:1 일치시킨다
-  const seenHeadings = new Map<string, number>();
-  const components = makeComponents(links, onConvertChecklistItem, projectKey, seenHeadings);
-  return (
-    <div className={`markdown ${className}`}>
-      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={[rehypeHighlight]} components={components}>
+  const rehypePlugins = useMemo(() => [[rehypeHighlight, { plainText: ["mermaid"] }] as [typeof rehypeHighlight, { plainText: string[] }]], []);
+
+  // hoverTarget / lightbox 상태 변경 시 본문(Mermaid·AuthImage·코드블록)이 언마운트/재렌더되지 않도록 메모이즈
+  const renderedMarkdown = useMemo(() => {
+    const stableHooks: RenderHooks = {
+      onOpenLightbox: (m) => hooksRef.current.onOpenLightbox(m),
+      onHoverEnter: (t) => hooksRef.current.onHoverEnter(t),
+      onHoverLeave: () => hooksRef.current.onHoverLeave(),
+    };
+    const seenHeadings = new Map<string, number>();
+    const components = makeComponents(links, onConvertChecklistItem, projectKey, seenHeadings, stableHooks);
+    return (
+      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
         {children}
       </ReactMarkdown>
+    );
+  }, [children, links, onConvertChecklistItem, projectKey, remarkPlugins, rehypePlugins]);
+
+  return (
+    <div className={`markdown ${className}`}>
+      {renderedMarkdown}
+      <MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
+      <LinkHoverCard target={hoverTarget} onKeepOpen={onHoverKeepOpen} onLeave={onHoverLeave} />
     </div>
   );
 }

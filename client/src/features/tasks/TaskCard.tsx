@@ -22,6 +22,7 @@ interface Props {
   dragging?: boolean;
   onDragStart?: (e: DragEvent<HTMLElement>) => void;
   onDragEnd?: () => void;
+  onHover?: (taskId: string | null) => void;
 }
 
 const DUE_TONE = { overdue: "tone-err", soon: "tone-wait", ok: "" } as const;
@@ -54,6 +55,7 @@ export function TaskCard({
   dragging,
   onDragStart,
   onDragEnd,
+  onHover,
 }: Props) {
   const navigate = useNavigate();
   const priority = PRIORITY_META[task.priority];
@@ -74,6 +76,8 @@ export function TaskCard({
       draggable={draggable}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
+      onMouseEnter={onHover ? () => onHover(task.id) : undefined}
+      onMouseLeave={onHover ? () => onHover(null) : undefined}
       onClick={() => navigate(href)}
       onKeyDown={(e) => e.key === "Enter" && navigate(href)}
     >

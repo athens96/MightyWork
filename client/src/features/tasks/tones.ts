@@ -19,6 +19,13 @@ export const PRIORITY_META: Record<Priority, { label: string; tone: string } | n
 
 export const PRIORITY_LABEL: Record<Priority, string> = { low: "낮음", medium: "보통", high: "높음", urgent: "긴급" };
 
+export const PRIORITY_TONE: Record<Priority, string> = {
+  low: "tone-stop",
+  medium: "tone-idle",
+  high: "tone-wait",
+  urgent: "tone-err",
+};
+
 export const FIELD_LABEL: Record<string, string> = {
   title: "제목",
   stage: "상태",

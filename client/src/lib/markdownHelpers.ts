@@ -114,6 +114,7 @@ export type MarkdownFormatAction =
   | "table"
   | "callout"
   | "toggle"
+  | "mermaid"
   | "link"
   | "hr";
 
@@ -182,6 +183,14 @@ export function applyMarkdownFormat(
       const next = before + prefix + body + after;
       const s = before.length + prefix.length;
       return { next, selStart: s, selEnd: s + body.length };
+    }
+    case "mermaid": {
+      const inner = selected || "flowchart LR\n  A[요청] --> B[처리] --> C[완료]";
+      const prefix = `${needLeadingNl}\`\`\`mermaid\n`;
+      const suffix = "\n```";
+      const next = before + prefix + inner + suffix + after;
+      const s = before.length + prefix.length;
+      return { next, selStart: s, selEnd: s + inner.length };
     }
     case "table": {
       const tpl = `${needLeadingNl}| 항목 | 설명 | 비고 |\n| --- | --- | --- |\n| 내용 | 설명 | - |\n`;

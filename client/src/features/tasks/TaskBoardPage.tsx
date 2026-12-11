@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { Link, Outlet, useMatch, useNavigate, useSearchParams } from "react-router-dom";
-import { cyclesApi, membersApi, milestonesApi, pipelineApi, tasksApi, triageApi, usersApi, viewsApi } from "../../api";
+import { cyclesApi, membersApi, milestonesApi, pipelineApi, tasksApi, trashApi, triageApi, usersApi, viewsApi } from "../../api";
 import { saveBlob } from "../../api/http";
 import { can as canDo } from "../../lib/permissions";
 import { tasksToCsv, tasksToMarkdownTable } from "../../lib/taskExport";
@@ -8,6 +8,8 @@ import { useAuth } from "../../auth/AuthContext";
 import { ChevronIcon, CloseIcon, PlusIcon, SearchIcon } from "../../components/icons";
 import { TASK_CREATED_EVENT } from "../../components/QuickCreateModal";
 import { RefreshButton } from "../../components/RefreshButton";
+import { UndoToast } from "../../components/UndoToast";
+import { buildInverseTaskPatch, describeTaskPatch, type UndoEntry } from "../../lib/undoToast";
 import type { ProjectEventDetail } from "../../lib/sse";
 import { useProjectSSE } from "../../lib/useProjectSSE";
 import {
@@ -27,6 +29,7 @@ import { useCurrentProject } from "../projects/ProjectLayout";
 import type { BoardContext } from "./boardContext";
 import { TaskCard } from "./TaskCard";
 import { TaskListView } from "./TaskListView";
+import { TaskQuickActionPopover, type QuickActionKind } from "./TaskQuickActionPopover";
 import { TaskTimelineView } from "./TaskTimelineView";
 import { PRIORITY_LABEL, STAGE_TONE } from "./tones";
 
@@ -118,7 +121,17 @@ export function TaskBoardPage() {
   const [exportOpen, setExportOpen] = useState(false);
   const [exportCopied, setExportCopied] = useState(false);
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
+  const hoveredTaskIdRef = useRef<string | null>(null);
+  const [quickAction, setQuickAction] = useState<{ kind: QuickActionKind; taskId: string; rect: DOMRect | null } | null>(null);
+  const [undoEntry, setUndoEntry] = useState<UndoEntry | null>(null);
+  const undoSeqRef = useRef(0);
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
   const quickSearchRef = useRef<HTMLInputElement>(null);
+
+  const pushUndo = useCallback((message: string, undo: () => Promise<void>) => {
+    setUndoEntry({ id: ++undoSeqRef.current, message, undo });
+  }, []);
 
   useEffect(() => {
     setCollapsedCols(loadCollapsedCols(project.id));
@@ -351,7 +364,20 @@ export function TaskBoardPage() {
 
   const onCreated = useCallback((task: Task) => setTasks((prev) => [...prev, task]), []);
   const onChanged = useCallback((task: Task) => setTasks((prev) => prev.map((t) => (t.id === task.id ? task : t))), []);
-  const onDeleted = useCallback((id: string) => setTasks((prev) => prev.filter((t) => t.id !== id)), []);
+  const onDeleted = useCallback(
+    (id: string) => {
+      const removed = tasksRef.current.find((t) => t.id === id);
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+      if (removed) {
+        pushUndo(`${project.key}-${removed.number}을(를) 휴지통으로 이동했습니다`, async () => {
+          await trashApi.restore(project.id, "task", id);
+          const refreshed = await tasksApi.list(project.id);
+          setTasks(refreshed);
+        });
+      }
+    },
+    [project.id, project.key, pushUndo],
+  );
 
   // 1단계 필터 (KPI 타일 수치의 기준)
   const baseFiltered = useMemo(() => {
@@ -443,10 +469,22 @@ export function TaskBoardPage() {
   const patchTask = async (taskId: string, body: TaskUpdate) => {
     const current = tasks.find((t) => t.id === taskId);
     if (!current || !canEdit) return;
+    const inverse = buildInverseTaskPatch(current, body);
     setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...body } : t)));
     try {
       const updated = await tasksApi.update(project.id, taskId, body);
       onChanged(updated);
+      if (inverse) {
+        const assigneeUser = body.assignee_id ? usersById.get(body.assignee_id) : null;
+        const msg = describeTaskPatch(`${project.key}-${current.number}`, body, {
+          stages,
+          assigneeName: assigneeUser?.name || assigneeUser?.email || null,
+        });
+        pushUndo(msg, async () => {
+          const restored = await tasksApi.update(project.id, taskId, inverse);
+          onChanged(restored);
+        });
+      }
     } catch {
       onChanged(current);
     }
@@ -549,7 +587,7 @@ export function TaskBoardPage() {
   }, [layout, visible, boardStages, collapsedCols, doneMode, stageGroup, quickQuery, expandedMonths]);
 
   useEffect(() => {
-    if (openTaskId || layout === "timeline") return;
+    if (openTaskId || layout === "timeline" || quickAction) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -568,6 +606,28 @@ export function TaskBoardPage() {
       }
       if (navigableTaskIds.length === 0) return;
       const k = e.key.toLowerCase();
+
+      // MW-46: 포커스(J/K) 또는 호버된 일감에 대해 즉시 단축키 팝오버 (S/P/A/L/V/D)
+      const quickMap: Record<string, QuickActionKind> = {
+        s: "stage",
+        p: "priority",
+        a: "assignee",
+        l: "tags",
+        v: "version",
+        d: "due",
+      };
+      if (canEdit && quickMap[k]) {
+        const activeId =
+          (focusedTaskId && navigableTaskIds.includes(focusedTaskId) ? focusedTaskId : null) ?? hoveredTaskIdRef.current;
+        if (activeId) {
+          e.preventDefault();
+          setFocusedTaskId(activeId);
+          const rect = document.querySelector(`[data-task-id="${activeId}"]`)?.getBoundingClientRect() ?? null;
+          setQuickAction({ kind: quickMap[k], taskId: activeId, rect });
+          return;
+        }
+      }
+
       if (k === "j" || e.key === "ArrowDown") {
         e.preventDefault();
         setFocusedTaskId((cur) => {
@@ -600,21 +660,44 @@ export function TaskBoardPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openTaskId, layout, navigableTaskIds, focusedTaskId, canEdit, navigate, project.id, toggleSelect]);
+  }, [openTaskId, layout, quickAction, navigableTaskIds, focusedTaskId, canEdit, navigate, project.id, toggleSelect]);
 
   const runBulk = async (patch: Omit<TaskBulkRequest, "task_ids">) => {
     const ids = [...selectedIds];
     if (ids.length === 0 || bulkBusy) return;
     if (patch.delete && !confirm(`선택한 일감 ${ids.length}건을 삭제할까요?`)) return;
+    const prevSnapshots = tasks.filter((t) => ids.includes(t.id));
     setBulkBusy(true);
     try {
       const res = await tasksApi.bulk(project.id, { task_ids: ids, ...patch });
       if (patch.delete) {
         const gone = new Set(ids);
         setTasks((prev) => prev.filter((t) => !gone.has(t.id)));
+        pushUndo(`일감 ${ids.length}건을 휴지통으로 이동했습니다`, async () => {
+          await Promise.all(ids.map((id) => trashApi.restore(project.id, "task", id)));
+          const refreshed = await tasksApi.list(project.id);
+          setTasks(refreshed);
+        });
       } else if (res.tasks.length > 0) {
         const byId = new Map(res.tasks.map((t) => [t.id, t]));
         setTasks((prev) => prev.map((t) => byId.get(t.id) ?? t));
+        pushUndo(`일감 ${res.tasks.length}건을 일괄 수정했습니다`, async () => {
+          const restored = await Promise.all(
+            prevSnapshots.map((prev) =>
+              tasksApi.update(project.id, prev.id, {
+                stage: prev.stage,
+                priority: prev.priority,
+                assignee_id: prev.assignee_id,
+                cycle_id: prev.cycle_id,
+                milestone_id: prev.milestone_id,
+                version: prev.version,
+                tags: [...prev.tags],
+              }),
+            ),
+          );
+          const restoredById = new Map(restored.map((t) => [t.id, t]));
+          setTasks((prev) => prev.map((t) => restoredById.get(t.id) ?? t));
+        });
       }
       setSelectedIds(new Set());
       setBulkTag("");
@@ -640,6 +723,9 @@ export function TaskBoardPage() {
       onMoveStage={canEdit ? moveStage : undefined}
       draggable={canEdit}
       dragging={draggingId === task.id}
+      onHover={(id) => {
+        hoveredTaskIdRef.current = id;
+      }}
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", task.id);
         e.dataTransfer.effectAllowed = "move";
@@ -1225,6 +1311,9 @@ export function TaskBoardPage() {
           onToggleSelect={toggleSelect}
           onToggleAll={toggleAllVisible}
           onMoveStage={moveStage}
+          onHoverTask={(id) => {
+            hoveredTaskIdRef.current = id;
+          }}
         />
       )}
 
@@ -1358,6 +1447,35 @@ export function TaskBoardPage() {
           </button>
         </div>
       )}
+
+      {quickAction &&
+        (() => {
+          const targetTask = tasks.find((t) => t.id === quickAction.taskId);
+          if (!targetTask) return null;
+          return (
+            <TaskQuickActionPopover
+              kind={quickAction.kind}
+              task={targetTask}
+              taskKey={`${project.key}-${targetTask.number}`}
+              anchorRect={quickAction.rect}
+              stages={visibleStages}
+              users={users}
+              meId={me?.id}
+              allTags={allTags}
+              allVersions={allVersions}
+              onApply={(patch) => {
+                if (patch.stage !== undefined) {
+                  moveStage(targetTask.id, patch.stage);
+                } else {
+                  void patchTask(targetTask.id, patch);
+                }
+              }}
+              onClose={() => setQuickAction(null)}
+            />
+          );
+        })()}
+
+      <UndoToast entry={undoEntry} onDismiss={() => setUndoEntry(null)} />
 
       <Outlet context={context} />
     </>

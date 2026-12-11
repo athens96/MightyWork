@@ -54,6 +54,9 @@ describe("applyMarkdownFormat", () => {
 
     const tg = applyMarkdownFormat("세부 내용", 0, 5, "toggle");
     expect(tg.next).toBe("> [!TOGGLE] 자세히 보기\n> 세부 내용");
+
+    const mm = applyMarkdownFormat("", 0, 0, "mermaid");
+    expect(mm.next).toContain("```mermaid\nflowchart LR");
   });
 });
 

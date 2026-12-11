@@ -3,11 +3,34 @@
  * 코드·인라인 코드·기존 링크 안은 건드리지 않는다. 판정 규칙은 서버 app/services/links.py 와 같다.
  */
 
+export interface LinkTaskInfo {
+  id: string;
+  number?: number;
+  title: string;
+  stage: string;
+  priority?: string;
+  assignee_id?: string | null;
+  due_date?: string | null;
+  version?: string | null;
+  tags?: string[];
+  checklist?: { done: boolean }[];
+}
+
+export interface LinkPageInfo {
+  id: string;
+  title: string;
+  page_type?: string | null;
+  status?: string | null;
+  tags?: string[];
+  updated_at?: string;
+}
+
 export interface LinkResolver {
   projectId: string;
   projectKey: string;
   pageId: (title: string) => string | undefined;
-  task: (number: number) => { id: string; title: string; stage: string } | undefined;
+  page?: (id: string) => LinkPageInfo | undefined;
+  task: (number: number) => LinkTaskInfo | undefined;
   onMissing?: (title: string) => void; // 없는 페이지 클릭 시 (생성 권한 있을 때만)
 }
 
@@ -31,12 +54,18 @@ export function remarkWikiLinks(resolver: LinkResolver) {
     "g",
   );
 
-  const link = (url: string, text: string, className: string, title?: string): MdNode => ({
+  const link = (
+    url: string,
+    text: string,
+    className: string,
+    title?: string,
+    extraProps?: Record<string, unknown>,
+  ): MdNode => ({
     type: "link",
     url,
     title: title ?? null,
     children: [{ type: "text", value: text }],
-    data: { hProperties: { className } },
+    data: { hProperties: { className, ...extraProps } },
   });
 
   const split = (text: string): MdNode[] => {
@@ -51,14 +80,17 @@ export function remarkWikiLinks(resolver: LinkResolver) {
         const id = resolver.pageId(title);
         out.push(
           id
-            ? link(`/projects/${resolver.projectId}/wiki/${id}`, label, "wikilink")
+            ? link(`/projects/${resolver.projectId}/wiki/${id}`, label, "wikilink", undefined, { "data-wiki-id": id })
             : link(MISSING_PREFIX + encodeURIComponent(title), label, "wikilink missing", `없는 페이지: ${title}`),
         );
       } else {
-        const t = resolver.task(Number(m[3]));
+        const num = Number(m[3]);
+        const t = resolver.task(num);
         out.push(
           t
-            ? link(`/projects/${resolver.projectId}/tasks/${t.id}`, m[0], `issue-link stage-${t.stage}`, `${m[0]} · ${t.title}`)
+            ? link(`/projects/${resolver.projectId}/tasks/${t.id}`, m[0], `issue-link stage-${t.stage}`, `${m[0]} · ${t.title}`, {
+                "data-task-num": String(num),
+              })
             : { type: "text", value: m[0] },
         );
       }

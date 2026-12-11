@@ -11,8 +11,8 @@ use crate::routes::deps::{require_active_task, require_perm, require_project_acc
 use crate::services::access::accessible_projects;
 use crate::services::graph::{local_graph, LocalGraph};
 use crate::services::links::{
-    backlinks, find_mentions, link_mentions, link_targets, mention_snippets, norm_title, page_names,
-    pages_by_title, pages_mentioning_task, project_pages, task_numbers,
+    backlink_snippets, backlinks, find_mentions, link_mentions, link_targets, mention_snippets,
+    norm_title, page_names, pages_by_title, pages_mentioning_task, project_pages, task_numbers,
 };
 use crate::services::search::{search_global, search_project, GlobalSearchHit, SearchHit};
 use crate::AppState;
@@ -110,9 +110,16 @@ struct TaskRef {
 }
 
 #[derive(Debug, Serialize)]
+struct BacklinkItem {
+    #[serde(flatten)]
+    summary: WikiPageSummary,
+    snippets: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
 struct PageLinks {
     outgoing: Vec<OutgoingLink>,
-    backlinks: Vec<WikiPageSummary>,
+    backlinks: Vec<BacklinkItem>,
     tasks: Vec<TaskRef>,
     missing_tasks: Vec<i64>,
 }
@@ -139,7 +146,13 @@ async fn page_links(
     bl.sort_by(|a, b| a.title.cmp(&b.title));
     let bl_summaries = bl
         .into_iter()
-        .map(|p| WikiPageSummary::from_page(&p, 0, 0))
+        .map(|p| {
+            let snippets = backlink_snippets(&p.content, &by_title, &page.id, 52, 3);
+            BacklinkItem {
+                summary: WikiPageSummary::from_page(&p, 0, 0),
+                snippets,
+            }
+        })
         .collect();
 
     let tasks_by_num: HashMap<i64, _> = state
