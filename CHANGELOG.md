@@ -2,6 +2,11 @@
 
 이 프로젝트의 주요 변경 사항은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며 [Semantic Versioning](https://semver.org/lang/ko/)을 준수합니다.
 
+## [Unreleased]
+
+### Fixed
+- Rust 서버를 재시작할 때 사용자·프로젝트 알림과 MCP 실시간 연결이 종료를 지연시키는 문제를 수정했습니다. 진행 중인 일감 저장 등 일반 요청은 완료될 때까지 기다립니다. (MW-68)
+
 ## [0.7.0] - 2026-12-13
 
 ### Added

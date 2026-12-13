@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
@@ -10,11 +11,13 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
+use tokio::time::timeout;
 use tower::ServiceExt;
 
 use mightywork_server::config::Settings;
 use mightywork_server::db::Database;
 use mightywork_server::security::{GoogleIdentity, GoogleVerifierFn};
+use mightywork_server::services::events::EventBus;
 use mightywork_server::services::webhooks::WebhookSenderFn;
 use mightywork_server::{create_app, AppState};
 
@@ -46,6 +49,7 @@ struct CapturedHook {
 
 struct TestApp {
     router: axum::Router,
+    events: EventBus,
     _dir: TempDir,
     captured: Arc<Mutex<Vec<CapturedHook>>>,
 }
@@ -77,10 +81,22 @@ impl TestApp {
             .with_google_verifier(mock_google())
             .with_webhook_sender(sender);
         Self {
+            events: state.events.clone(),
             router: create_app(state),
             _dir: dir,
             captured,
         }
+    }
+
+    async fn open_stream(&self, uri: &str, token: &str) -> Body {
+        let req = Request::get(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = self.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "text/event-stream");
+        response.into_body()
     }
 
     async fn raw(
@@ -159,6 +175,33 @@ fn sign_gh(secret: &str, body: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
     mac.update(body);
     format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+}
+
+#[tokio::test]
+async fn shutdown_finishes_active_and_late_sse_responses() {
+    let app = TestApp::new();
+    let (token, pid) = app.setup().await;
+    let mut user = app.open_stream("/api/events", &token).await;
+    let mut project = app.open_stream(&format!("/api/projects/{pid}/events"), &token).await;
+    for stream in [&mut user, &mut project] {
+        let frame = timeout(Duration::from_secs(1), stream.frame())
+            .await
+            .expect("SSE never connected")
+            .expect("SSE ended before shutdown")
+            .unwrap();
+        let data = frame.into_data().unwrap();
+        assert!(String::from_utf8_lossy(&data).contains("event: connected"));
+    }
+
+    app.events.close_streams();
+    let late = app.open_stream("/api/events", &token).await;
+    for body in [user, project, late] {
+        let end = timeout(Duration::from_secs(1), body.collect())
+            .await
+            .expect("SSE kept the server draining")
+            .unwrap();
+        assert!(end.to_bytes().is_empty());
+    }
 }
 
 #[tokio::test]
@@ -680,6 +723,13 @@ async fn oauth21_dcr_pkce_refresh_rotation_and_mcp_tools_e2e() {
     assert!(brief["sources"].as_array().unwrap().iter().any(|s| s["title"] == "Rust Guide"));
     let gaps = call_tool("list_knowledge_gaps", json!({ "project": "MW" })).await;
     assert!(gaps["review"].is_array() && gaps.get("recent_tasks").is_none());
+
+    let keepalive = app.open_stream("/mcp", &mcp_tok).await;
+    app.events.close_streams();
+    timeout(Duration::from_secs(1), keepalive.collect())
+        .await
+        .expect("MCP keepalive kept the server draining")
+        .unwrap();
 
     // 9) Revoke grant -> immediate 401 on /mcp!
     let (_, grants) = app.json_req(Method::GET, "/api/oauth/grants", Some(&web_tok), None).await;

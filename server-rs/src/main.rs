@@ -57,6 +57,7 @@ async fn main() {
             }
         });
     }
+    let events = state.events.clone();
     let app = create_app(state);
 
     tracing::info!("MightyWork Rust API listening on http://{addr}");
@@ -64,7 +65,10 @@ async fn main() {
         .await
         .expect("failed to bind TCP listener");
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            events.close_streams();
+        })
         .await
         .expect("server error");
 }

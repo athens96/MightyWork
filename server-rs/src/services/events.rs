@@ -1,14 +1,16 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
+use futures_util::{Stream, StreamExt};
 use serde_json::Value;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::db::Database;
 
 #[derive(Clone)]
 pub struct EventBus {
     tx: broadcast::Sender<i64>,
+    closing: watch::Sender<bool>,
     latest_seq: Arc<AtomicI64>,
 }
 
@@ -21,12 +23,25 @@ impl EventBus {
         let (tx, _) = broadcast::channel(256);
         Self {
             tx,
+            closing: watch::channel(false).0,
             latest_seq: Arc::new(AtomicI64::new(initial_seq.max(0))),
         }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<i64> {
         self.tx.subscribe()
+    }
+
+    pub fn close_streams(&self) {
+        self.closing.send_replace(true);
+    }
+
+    pub(crate) fn until_shutdown<S: Stream>(&self, stream: S) -> impl Stream<Item = S::Item> {
+        // 종료 직전에 인증을 마친 요청도 이미 전달된 종료 신호를 관찰해야 한다.
+        let mut closing = self.closing.subscribe();
+        stream.take_until(async move {
+            let _ = closing.wait_for(|closed| *closed).await;
+        })
     }
 
     pub fn latest_seq(&self) -> i64 {

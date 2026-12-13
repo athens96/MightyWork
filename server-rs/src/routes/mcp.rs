@@ -93,7 +93,7 @@ async fn mcp_get(State(state): State<AppState>, headers: HeaderMap) -> Response 
             }
         }
     });
-    let sse = Sse::new(ReceiverStream::new(rx));
+    let sse = Sse::new(state.events.until_shutdown(ReceiverStream::new(rx)));
     (
         [
             (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),

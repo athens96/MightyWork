@@ -49,6 +49,7 @@ fn spawn_stream(
 ) -> impl IntoResponse {
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
     let mut bus_rx = state.events.subscribe();
+    let stream = state.events.until_shutdown(ReceiverStream::new(rx));
 
     tokio::spawn(async move {
         let pending = state
@@ -123,7 +124,6 @@ fn spawn_stream(
         }
     });
 
-    let stream = ReceiverStream::new(rx);
     let sse = Sse::new(stream);
     (
         [
