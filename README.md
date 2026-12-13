@@ -1,8 +1,8 @@
-# MightyWork `v0.6.0`
+# MightyWork `v0.7.0`
 
 프로젝트의 **일감**과 **위키**를 연결해 결정 근거를 찾고, 검토한 내용을 문서와 후속 작업으로 남기는 협업 도구입니다.
 
-> 현재 버전: `0.6.0` ([VERSION](VERSION) · [CHANGELOG.md](CHANGELOG.md)) — 버전 갱신은 `./scripts/bump-version.sh <patch|minor|major|X.Y.Z>` 사용.
+> 현재 버전: `0.7.0` ([VERSION](VERSION) · [CHANGELOG.md](CHANGELOG.md)) — 버전 갱신은 `./scripts/bump-version.sh <patch|minor|major|X.Y.Z>` 사용.
 
 **프로젝트** 단위로 운영한다. 프로젝트마다 고유 키(예: `MW`)가 있고, 일감과 위키는 각 프로젝트에 속한다.
 일감 번호는 프로젝트별로 `MW-1, MW-2 …` 순서로 발급되며 삭제돼도 재사용하지 않는다.
