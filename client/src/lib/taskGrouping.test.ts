@@ -117,6 +117,13 @@ describe("matchesQuickQuery & matchesStageGroup & formatMonthLabel", () => {
     expect(matchesStageGroup("done", "in_progress")).toBe(false);
   });
 
+  it("미완료와 개별 검토 단계 필터를 구분한다", () => {
+    expect(matchesStageGroup("done", "open")).toBe(false);
+    expect(matchesStageGroup("todo", "open")).toBe(true);
+    expect(matchesStageGroup("qa", "review")).toBe(false);
+    expect(matchesStageGroup("qa", "qa")).toBe(true);
+  });
+
   it("월 키를 한국어 라벨로 포맷한다", () => {
     expect(formatMonthLabel("2026-01")).toBe("2026년 1월");
     expect(formatMonthLabel("unknown")).toBe("날짜 미상");

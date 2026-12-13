@@ -1,5 +1,6 @@
+import { useTaskPath } from "./useTaskPath";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import type { WikiCrepeEditorHandle } from "../wiki/WikiCrepeEditor";
 
 const WikiCrepeEditor = lazy(() => import("../wiki/WikiCrepeEditor"));
@@ -17,11 +18,12 @@ import { attachmentsApi, commentsApi, githubApi, tasksApi, wikiApi } from "../..
 import { ApiError, saveBlob } from "../../api/http";
 import { useAuth } from "../../auth/AuthContext";
 import { EditorSuggestBar, useEditorSuggest } from "../../components/EditorSuggest";
-import { BellIcon, CloseIcon, DocIcon, EditIcon, LinkIcon, PaperclipIcon, StarIcon } from "../../components/icons";
+import { BellIcon, CloseIcon, DocIcon, EditIcon, LinkIcon, PaperclipIcon, SparklesIcon, StarIcon } from "../../components/icons";
 import { RefreshButton } from "../../components/RefreshButton";
 import { makeBranchName } from "../../lib/branchName";
 import { clearDraft, loadDraft, saveDraft, useBeforeUnloadWarning, type SavedDraft } from "../../lib/draftStorage";
 import { extractImageFile, insertUploadedImage } from "../../lib/editorUpload";
+import { briefPath } from "../../lib/knowledgeBrief";
 import { can as canProject } from "../../lib/permissions";
 import { recordRecent, removeBookmark, togglePin, useNavBookmarks } from "../../lib/recentsAndPins";
 import { PROJECT_EVENT, type ProjectEventDetail } from "../../lib/sse";
@@ -44,6 +46,7 @@ export function TaskDetailPanel() {
   const { project, tasks, stages, cycles, milestones, users, members, can, onCreated, onChanged, onDeleted } = useBoard();
   const editable = can("edit");
   const { taskId = "" } = useParams();
+  const taskPath = useTaskPath(project.id);
   const navigate = useNavigate();
   const { user: me } = useAuth();
   const { projects: allProjects } = useProjects();
@@ -91,7 +94,11 @@ export function TaskDetailPanel() {
     });
   }, [task?.id, task?.title, task?.number, project.id, project.key]);
 
-  const close = useCallback(() => navigate(`/projects/${project.id}/tasks`), [navigate, project.id]);
+  const { state } = useLocation();
+  const wikiOrigin = state?.returnToWiki;
+  const returnTo = typeof wikiOrigin === "string" && wikiOrigin.startsWith(`/projects/${project.id}/wiki/`)
+    ? wikiOrigin : taskPath();
+  const close = useCallback(() => navigate(returnTo, { replace: true }), [navigate, returnTo]);
   const refreshActivity = useCallback(() => tasksApi.activity(project.id, taskId).then(setActivity), [project.id, taskId]);
 
   useEffect(() => {
@@ -239,7 +246,7 @@ export function TaskDetailPanel() {
     try {
       const copy = await tasksApi.duplicate(project.id, task.id);
       onCreated(copy);
-      navigate(`/projects/${project.id}/tasks/${copy.id}`);
+      navigate(taskPath(copy.id));
     } catch (e) {
       setError(e instanceof ApiError ? String(e.detail) : "일감 복제에 실패했습니다.");
     } finally {
@@ -559,7 +566,7 @@ export function TaskDetailPanel() {
                     {unresolvedBlockers.map((b, idx) => (
                       <span key={b.id}>
                         {idx > 0 && ", "}
-                        <Link to={`/projects/${project.id}/tasks/${b.task_id}`} className="mono">
+                        <Link to={taskPath(b.task_id)} className="mono">
                           {project.key}-{b.number} {b.title}
                         </Link>
                       </span>
@@ -570,7 +577,7 @@ export function TaskDetailPanel() {
               {parentTask && (
                 <div className="parent-crumb">
                   <span className="muted">상위 일감</span>
-                  <Link to={`/projects/${project.id}/tasks/${parentTask.id}`} className="conn-chip">
+                  <Link to={taskPath(parentTask.id)} className="conn-chip">
                     {project.key}-{parentTask.number} {parentTask.title}
                   </Link>
                 </div>
@@ -600,6 +607,11 @@ export function TaskDetailPanel() {
                 <header className="section-head">
                   <h3>설명</h3>
                   <span className="spacer" />
+                  {desc === null && (
+                    <Link className="btn btn-sm btn-ghost" to={briefPath(project.id, "task", task.id)}>
+                      <SparklesIcon size={12} /> 지식 브리핑
+                    </Link>
+                  )}
                   {desc === null && editable && (
                     <button className="btn btn-sm" onClick={() => setDesc(task.description)}>
                       <EditIcon size={11} /> 편집
@@ -783,7 +795,7 @@ export function TaskDetailPanel() {
                 {subtasks.length > 0 && (
                   <div className="subtask-list">
                     {subtasks.map((s) => (
-                      <Link key={s.id} to={`/projects/${project.id}/tasks/${s.id}`} className={`conn-chip task ${STAGE_TONE[s.stage]}`}>
+                      <Link key={s.id} to={taskPath(s.id)} className={`conn-chip task ${STAGE_TONE[s.stage]}`}>
                         <span className="dot" /> {project.key}-{s.number} {s.title}
                       </Link>
                     ))}
@@ -809,7 +821,7 @@ export function TaskDetailPanel() {
                     {taskLinks.map((l) => (
                       <span key={l.id} className={`conn-chip task ${STAGE_TONE[l.stage]}`}>
                         <span className="link-kind-tag">{TASK_LINK_LABEL[l.kind] ?? l.kind}</span>
-                        <Link to={`/projects/${project.id}/tasks/${l.task_id}`}>
+                        <Link to={taskPath(l.task_id)}>
                           {project.key}-{l.number} {l.title}
                         </Link>
                         {editable && (

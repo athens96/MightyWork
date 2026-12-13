@@ -1,33 +1,37 @@
+import { useTaskPath } from "./useTaskPath";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
-import { Link, Outlet, useMatch, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Outlet, useMatch, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { cyclesApi, membersApi, milestonesApi, pipelineApi, tasksApi, trashApi, triageApi, usersApi, viewsApi } from "../../api";
-import { saveBlob } from "../../api/http";
+import { ApiError } from "../../api/http";
 import { can as canDo } from "../../lib/permissions";
-import { tasksToCsv, tasksToMarkdownTable } from "../../lib/taskExport";
+import { TaskViewShare } from "./TaskViewShare";
 import { useAuth } from "../../auth/AuthContext";
 import { ChevronIcon, CloseIcon, PlusIcon, SearchIcon } from "../../components/icons";
 import { TASK_CREATED_EVENT } from "../../components/QuickCreateModal";
 import { RefreshButton } from "../../components/RefreshButton";
 import { UndoToast } from "../../components/UndoToast";
-import { buildInverseTaskPatch, describeTaskPatch, type UndoEntry } from "../../lib/undoToast";
+import { buildInverseTaskPatch, bulkInverse, canUndoTask, describeTaskPatch, type UndoEntry } from "../../lib/undoToast";
 import type { ProjectEventDetail } from "../../lib/sse";
 import { useProjectSSE } from "../../lib/useProjectSSE";
 import {
   groupTasks,
-  matchesQuickQuery,
   matchesStageGroup,
   partitionDoneByMonth,
   sortVersionLabels,
   type DoneDisplayMode,
   type GroupBy,
-  type StageGroupKey,
 } from "../../lib/taskGrouping";
 import { useAutoRefresh } from "../../lib/useAutoRefresh";
-import { dueState, todayYmd } from "../../lib/time";
+import { formatDate, todayYmd } from "../../lib/time";
 import type { Cycle, Milestone, Permission, PipelineStage, PipelineStageInfo, Priority, SavedView, Task, TaskBulkRequest, TaskUpdate, User } from "../../types";
 import { useCurrentProject } from "../projects/ProjectLayout";
 import type { BoardContext } from "./boardContext";
+import { DONE_MODES, DUE_LABELS, readTaskView, selectTaskView, taskViewFilters, taskViewParams } from "../../lib/taskView";
+import { stageFilterLabel, TaskOverview } from "./TaskOverview";
+import { BulkDeadline } from "./BulkDeadline";
+import { TaskCalendarView } from "./TaskCalendarView";
 import { TaskCard } from "./TaskCard";
+import { TaskHierarchyView } from "./TaskHierarchyView";
 import { TaskListView } from "./TaskListView";
 import { TaskQuickActionPopover, type QuickActionKind } from "./TaskQuickActionPopover";
 import { TaskTimelineView } from "./TaskTimelineView";
@@ -36,25 +40,21 @@ import { PRIORITY_LABEL, STAGE_TONE } from "./tones";
 // 상세 패널(마크다운 렌더러 포함)은 열 때만 로드
 export const TaskDetailPanel = lazy(() => import("./TaskDetailPanel").then((m) => ({ default: m.TaskDetailPanel })));
 export function TaskDetailRoute() {
+  const { taskId } = useParams();
   return (
     <Suspense fallback={null}>
-      <TaskDetailPanel />
+      <TaskDetailPanel key={taskId} />
     </Suspense>
   );
 }
 
-type ViewLayout = "board" | "list" | "timeline";
-type SortKey = "number" | "updated" | "priority" | "due";
-const PRIO_RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
-const VALID_DONE_MODES: readonly DoneDisplayMode[] = ["version", "monthly", "recent7", "hide", "all"];
-const VALID_GROUPS: readonly GroupBy[] = ["none", "stage", "priority", "version", "assignee", "milestone", "cycle"];
 const COL_PAGE_SIZE = 12;
 const DENSITY_KEY = "mw:board-density";
 
 function loadSavedDoneMode(projectId: string): DoneDisplayMode | null {
   try {
     const raw = localStorage.getItem(`mw:done-mode:${projectId}`) as DoneDisplayMode | null;
-    return raw && VALID_DONE_MODES.includes(raw) ? raw : null;
+    return raw && DONE_MODES.includes(raw) ? raw : null;
   } catch {
     return null;
   }
@@ -84,10 +84,12 @@ function loadCollapsedCols(projectId: string): Set<PipelineStage> {
 export function TaskBoardPage() {
   const project = useCurrentProject();
   const { user: me } = useAuth();
+  const taskPath = useTaskPath(project.id);
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const openTaskId = useMatch("/projects/:projectId/tasks/:taskId")?.params.taskId;
 
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [stages, setStages] = useState<PipelineStageInfo[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -118,8 +120,10 @@ export function TaskBoardPage() {
   const [expandedLongCols, setExpandedLongCols] = useState<Set<string>>(() => new Set());
   const [collapsedLanes, setCollapsedLanes] = useState<Set<string>>(() => new Set());
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [exportCopied, setExportCopied] = useState(false);
+  const [saveName, setSaveName] = useState<string | null>(null);
+  const [savingView, setSavingView] = useState(false);
+  const [viewError, setViewError] = useState("");
+  const [creating, setCreating] = useState(false);
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   const hoveredTaskIdRef = useRef<string | null>(null);
   const [quickAction, setQuickAction] = useState<{ kind: QuickActionKind; taskId: string; rect: DOMRect | null } | null>(null);
@@ -205,27 +209,25 @@ export function TaskBoardPage() {
     });
   };
 
-  const layout = (params.get("view") as ViewLayout) || "board";
-  const assignee = params.get("assignee") || "all";
-  const priority = params.get("priority") || "";
-  const tag = params.get("tag") || "";
-  const dueFilter = params.get("due") || "";
-  const cycleFilter = params.get("cycle") || "";
-  const milestoneFilter = params.get("milestone") || "";
-  const versionFilter = params.get("ver") || "";
-  const sort = (params.get("sort") as SortKey) || "number";
-  const quickQuery = params.get("q") || "";
-  const stageGroup = (params.get("sg") as StageGroupKey) || "";
   const hasVersionedDone = useMemo(() => tasks.some((t) => t.stage === "done" && Boolean(t.version?.trim())), [tasks]);
   const autoDefaultDoneMode: DoneDisplayMode = hasVersionedDone ? "version" : "monthly";
-  const rawDone = params.get("done") as DoneDisplayMode | null;
-  const validRawDone = rawDone && VALID_DONE_MODES.includes(rawDone) ? rawDone : null;
-  const doneMode: DoneDisplayMode = validRawDone ?? savedDoneMode ?? autoDefaultDoneMode;
-  const rawGroup = params.get("group") as GroupBy | null;
-  const validGroup = rawGroup && VALID_GROUPS.includes(rawGroup) ? rawGroup : null;
-  const boardGroupBy: GroupBy = validGroup && validGroup !== "stage" ? validGroup : "none";
-  const listGroupBy: GroupBy = validGroup ?? "stage";
+  const view = useMemo(
+    () => readTaskView(params, project.custom_fields, savedDoneMode ?? autoDefaultDoneMode),
+    [params, project.custom_fields, savedDoneMode, autoDefaultDoneMode],
+  );
+  const { layout, assignee, priority, tag, dueFilter, cycleFilter, milestoneFilter, versionFilter,
+    sort, quickQuery, stageGroup, doneMode, group } = view;
+  // 주소 변경은 전환 중 지연될 수 있어 IME와 연속 입력은 즉시 로컬 상태에 반영한다.
+  const [searchText, setSearchText] = useState(quickQuery);
+  useEffect(() => setSearchText(quickQuery), [quickQuery]);
+  const boardGroupBy: GroupBy = group && group !== "stage" ? group : "none";
+  const listGroupBy: GroupBy = group || "stage";
 
+  const today = todayYmd();
+  const selectedDay = view.day || today;
+  const createDue = layout === "calendar" ? selectedDay : undefined;
+  const showGrouping = layout === "board" || layout === "list";
+  const groupDone = showGrouping && !view.hierarchy;
   const setParam = (key: string, val: string) => {
     const next = new URLSearchParams(params);
     if (
@@ -240,6 +242,9 @@ export function TaskBoardPage() {
     } else {
       next.set(key, val);
     }
+    if (key === "view" && val !== "list" && next.get("group") === "hierarchy") next.delete("group");
+    if (key === "done" && val === "hide" && stageGroup === "done") next.delete("sg");
+    if (key === "due" && val === "today" && layout === "calendar") next.set("day", today);
     setParams(next, { replace: true });
   };
 
@@ -247,19 +252,6 @@ export function TaskBoardPage() {
     setSavedDoneMode(mode);
     persistDoneMode(project.id, mode);
     setParam("done", mode);
-  };
-
-  const toggleStageGroup = (target: Exclude<StageGroupKey, "">) => {
-    const next = new URLSearchParams(params);
-    if (stageGroup === target) {
-      next.delete("sg");
-    } else {
-      next.set("sg", target);
-      if (target === "done" && doneMode === "hide") {
-        next.delete("done"); // 완료 타일 클릭 시 숨김 모드 해제
-      }
-    }
-    setParams(next, { replace: true });
   };
 
   const reload = useCallback(async () => {
@@ -272,7 +264,11 @@ export function TaskBoardPage() {
       cyclesApi.list(project.id).catch(() => [] as Cycle[]),
       milestonesApi.list(project.id).catch(() => [] as Milestone[]),
       triageApi.list(project.id).catch(() => [] as Task[]),
-    ]);
+    ]).catch((error) => {
+      setLoadState("error");
+      throw error;
+    });
+    setLoadState("ready");
     setStages(p);
     setTasks(t);
     setUsers(u);
@@ -284,7 +280,7 @@ export function TaskBoardPage() {
   }, [project.id]);
 
   useEffect(() => {
-    reload();
+    void reload().catch(() => {});
   }, [reload]);
 
   const { refreshing, lastUpdated, refresh, markUpdated } = useAutoRefresh(reload, {
@@ -355,14 +351,23 @@ export function TaskBoardPage() {
 
   const create = async (e: FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim()) return;
-    const task = await tasksApi.create(project.id, { title: newTitle.trim() });
-    setTasks((prev) => [...prev, task]);
-    setNewTitle("");
-    navigate(`/projects/${project.id}/tasks/${task.id}`);
+    if (!newTitle.trim() || creating) return;
+    setCreating(true);
+    setViewError("");
+    try {
+      const task = await tasksApi.create(project.id, { title: newTitle.trim(), due_date: createDue });
+      onCreated(task);
+      setNewTitle("");
+      navigate(taskPath(task.id));
+    } catch {
+      setViewError("일감을 등록하지 못했습니다. 제목과 연결 상태를 확인해 주세요.");
+    } finally {
+      setCreating(false);
+    }
   };
 
-  const onCreated = useCallback((task: Task) => setTasks((prev) => [...prev, task]), []);
+  const onCreated = useCallback((task: Task) =>
+    setTasks((prev) => prev.some((t) => t.id === task.id) ? prev : [...prev, task]), []);
   const onChanged = useCallback((task: Task) => setTasks((prev) => prev.map((t) => (t.id === task.id ? task : t))), []);
   const onDeleted = useCallback(
     (id: string) => {
@@ -379,68 +384,35 @@ export function TaskBoardPage() {
     [project.id, project.key, pushUndo],
   );
 
-  // 1단계 필터 (KPI 타일 수치의 기준)
-  const baseFiltered = useMemo(() => {
-    const filtered = tasks.filter((t) => {
-      if (assignee === "me" && t.assignee_id !== me?.id) return false;
-      if (assignee === "none" && t.assignee_id) return false;
-      if (!["all", "me", "none"].includes(assignee) && t.assignee_id !== assignee) return false;
-      if (priority && t.priority !== priority) return false;
-      if (tag && !t.tags.includes(tag)) return false;
-      if (dueFilter) {
-        const st = dueState(t.due_date, t.stage === "done");
-        if (dueFilter === "overdue" && st !== "overdue") return false;
-        if (dueFilter === "soon" && st !== "soon" && st !== "overdue") return false;
-        if (dueFilter === "has_due" && !t.due_date) return false;
-      }
-      if (cycleFilter === "none" && t.cycle_id) return false;
-      if (cycleFilter && cycleFilter !== "none" && t.cycle_id !== cycleFilter) return false;
-      if (milestoneFilter === "none" && t.milestone_id) return false;
-      if (milestoneFilter && milestoneFilter !== "none" && t.milestone_id !== milestoneFilter) return false;
-      if (versionFilter === "none" && t.version) return false;
-      if (versionFilter && versionFilter !== "none" && t.version !== versionFilter) return false;
-      for (const cf of project.custom_fields ?? []) {
-        if (cf.kind !== "select") continue;
-        const want = params.get(`cf_${cf.key}`);
-        if (!want) continue;
-        const got = t.custom_values?.[cf.key];
-        if (want === "none" ? got !== undefined && got !== null && got !== "" : String(got ?? "") !== want) {
-          return false;
-        }
-      }
-      if (quickQuery && !matchesQuickQuery(t, project.key, quickQuery)) return false;
-      return true;
-    });
-    return [...filtered].sort((a, b) => {
-      if (sort === "updated") return b.updated_at.localeCompare(a.updated_at);
-      if (sort === "priority") return PRIO_RANK[a.priority] - PRIO_RANK[b.priority] || a.number - b.number;
-      if (sort === "due") {
-        if (!a.due_date && !b.due_date) return a.number - b.number;
-        if (!a.due_date) return 1;
-        if (!b.due_date) return -1;
-        return a.due_date.localeCompare(b.due_date);
-      }
-      return a.number - b.number;
-    });
-  }, [tasks, assignee, priority, tag, dueFilter, cycleFilter, milestoneFilter, versionFilter, quickQuery, project.key, project.custom_fields, params, sort, me?.id]);
-
-  // 2단계 필터 (KPI 타일 단계 그룹 선택 적용)
-  const visible = useMemo(
-    () => (stageGroup ? baseFiltered.filter((t) => matchesStageGroup(t.stage, stageGroup)) : baseFiltered),
-    [baseFiltered, stageGroup],
+  const { visible, stageCounts, attention, hiddenDoneCount } = useMemo(
+    () => selectTaskView(tasks, view, project.key, me?.id, today),
+    [tasks, view, project.key, me?.id, today],
   );
 
-  const countBase = (...s: PipelineStage[]) => baseFiltered.filter((t) => s.includes(t.stage)).length;
-  const advancedFilterCount =
-    (!["all", "me", "none"].includes(assignee) ? 1 : 0) +
-    (priority ? 1 : 0) +
-    (tag ? 1 : 0) +
-    (dueFilter ? 1 : 0) +
-    (cycleFilter ? 1 : 0) +
-    (milestoneFilter ? 1 : 0) +
-    (project.custom_fields ?? []).filter((cf) => cf.kind === "select" && Boolean(params.get(`cf_${cf.key}`))).length +
-    (sort !== "number" ? 1 : 0);
-  const showAdvancedFilters = moreFiltersOpen || advancedFilterCount > 0;
+  useEffect(() => {
+    // 필터 변경이나 실시간 갱신으로 사라진 일감은 일괄 수정에서 제외한다.
+    setSelectedIds((prev) => {
+      if (!prev.size) return prev;
+      if (layout !== "list" && layout !== "board") return new Set();
+      const present = new Set(visible.map((t) => t.id));
+      const next = new Set([...prev].filter((id) => present.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [visible, layout]);
+
+  const advancedFilters = [
+    ...(!["all", "me", "none"].includes(assignee) ? [["assignee", usersById.get(assignee)?.name || "지정 작업자"]] : []),
+    ["priority", priority && PRIORITY_LABEL[priority]],
+    ["tag", tag && `#${tag}`],
+    ["due", dueFilter && DUE_LABELS[dueFilter]],
+    ["blocked", view.blocked ? "차단됨" : ""],
+    ["by", view.involvement === "watching" ? "구독 중" : view.involvement === "reported" ? "내가 등록" : ""],
+    ["cycle", cycleFilter && (cycleFilter === "none" ? "사이클 미지정" : cycles.find((c) => c.id === cycleFilter)?.name || "지정 사이클")],
+    ["milestone", milestoneFilter && (milestoneFilter === "none" ? "마일스톤 미지정" : milestones.find((m) => m.id === milestoneFilter)?.name || "지정 마일스톤")],
+    ...view.custom.map(({ key, filter }) => [`cf_${key}`, `${project.custom_fields?.find((cf) => cf.key === key)?.name} · ${filter === "none" ? "미지정" : filter}`]),
+    ["sort", { number: "", updated: "최신 수정순", priority: "우선순위순", due: "마감일순" }[sort]],
+  ].filter(([, label]) => label);
+  const advancedFilterCount = advancedFilters.length;
   const hasFilters =
     assignee !== "all" ||
     advancedFilterCount > 0 ||
@@ -448,7 +420,8 @@ export function TaskBoardPage() {
     !!quickQuery ||
     !!stageGroup ||
     doneMode !== autoDefaultDoneMode ||
-    (layout === "board" ? boardGroupBy !== "none" : listGroupBy !== "stage");
+    (layout === "board" && boardGroupBy !== "none") ||
+    (layout === "list" && (listGroupBy !== "stage" || view.hierarchy));
 
   const visibleStages = useMemo(() => {
     const active = stages.filter((s) => !s.hidden);
@@ -464,25 +437,41 @@ export function TaskBoardPage() {
     });
   }, [visibleStages, stageGroup, doneMode]);
 
-  const hiddenDoneCount = doneMode === "hide" && stageGroup !== "done" ? visible.filter((t) => t.stage === "done").length : 0;
 
   const boardSwimlanes = useMemo(() => {
     if (layout !== "board" || boardGroupBy === "none") return null;
-    const pool = doneMode === "hide" && stageGroup !== "done" ? visible.filter((t) => t.stage !== "done") : visible;
-    return groupTasks(pool, boardGroupBy, { stages: boardStages, usersById, milestones, cycles });
-  }, [layout, boardGroupBy, visible, doneMode, stageGroup, boardStages, usersById, milestones, cycles]);
+    return groupTasks(visible, boardGroupBy, { stages: boardStages, usersById, milestones, cycles });
+  }, [layout, boardGroupBy, visible, boardStages, usersById, milestones, cycles]);
 
   const can = (perm: Permission) => canDo(project, perm);
   const canEdit = can("edit");
   const context: BoardContext = { project, tasks, stages: visibleStages, cycles, milestones, users, members, can, onCreated, onChanged, onDeleted };
 
+  const undoEdits = async (changes: { after: Task; inverse: TaskUpdate }[]) => {
+    const latest = await tasksApi.list(project.id);
+    const byId = new Map(latest.map((task) => [task.id, task]));
+    const results = await Promise.allSettled(changes.map(async ({ after, inverse }) => {
+      const current = byId.get(after.id);
+      if (!current || !canUndoTask(after, current, inverse)) return false;
+      await tasksApi.update(project.id, after.id, { ...inverse, expected_updated_at: current.updated_at });
+      return true;
+    }));
+    await refresh();
+    const skipped = results.filter((r) => r.status === "rejected" || !r.value).length;
+    if (skipped) {
+      setViewError(`이미 변경되었거나 저장하지 못한 일감 ${skipped}건은 되돌리지 않았습니다.`);
+      throw new Error("Undo incomplete");
+    }
+  };
+
   const patchTask = async (taskId: string, body: TaskUpdate) => {
     const current = tasks.find((t) => t.id === taskId);
-    if (!current || !canEdit) return;
+    if (!current || !canEdit) return false;
+    setViewError("");
     const inverse = buildInverseTaskPatch(current, body);
     setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...body } : t)));
     try {
-      const updated = await tasksApi.update(project.id, taskId, body);
+      const updated = await tasksApi.update(project.id, taskId, { ...body, expected_updated_at: current.updated_at });
       onChanged(updated);
       if (inverse) {
         const assigneeUser = body.assignee_id ? usersById.get(body.assignee_id) : null;
@@ -490,13 +479,16 @@ export function TaskBoardPage() {
           stages,
           assigneeName: assigneeUser?.name || assigneeUser?.email || null,
         });
-        pushUndo(msg, async () => {
-          const restored = await tasksApi.update(project.id, taskId, inverse);
-          onChanged(restored);
-        });
+        pushUndo(msg, () => undoEdits([{ after: updated, inverse }]));
       }
-    } catch {
+      return true;
+    } catch (error) {
       onChanged(current);
+      setViewError(error instanceof ApiError && error.status === 409
+        ? `${project.key}-${current.number}의 최신 변경을 확인한 뒤 다시 시도하세요.`
+        : `${project.key}-${current.number} 변경을 저장하지 못했습니다.`);
+      await refresh();
+      return false;
     }
   };
 
@@ -521,39 +513,35 @@ export function TaskBoardPage() {
     if (taskId) moveStage(taskId, target);
   };
 
-  const saveCurrentView = async () => {
-    const name = prompt("현재 뷰 이름 (예: 긴급 버그, 이번 달 완료, 내 진행 업무)");
-    if (!name?.trim()) return;
-    const filters: Record<string, string> = {};
-    if (assignee !== "all") filters.assignee = assignee;
-    if (priority) filters.priority = priority;
-    if (tag) filters.tag = tag;
-    if (dueFilter) filters.due = dueFilter;
-    if (cycleFilter) filters.cycle = cycleFilter;
-    if (milestoneFilter) filters.milestone = milestoneFilter;
-    if (versionFilter) filters.ver = versionFilter;
-    if (sort !== "number") filters.sort = sort;
-    if (quickQuery) filters.q = quickQuery;
-    if (stageGroup) filters.sg = stageGroup;
-    if (doneMode !== "monthly") filters.done = doneMode;
-    if (rawGroup) filters.group = rawGroup;
-    const created = await viewsApi.create(project.id, { name: name.trim(), layout, filters });
-    setSavedViews((prev) => [...prev, created]);
+  const saveCurrentView = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!saveName?.trim() || savingView) return;
+    setSavingView(true);
+    setViewError("");
+    try {
+      const created = await viewsApi.create(project.id, { name: saveName.trim(), layout, filters: taskViewFilters(view) });
+      setSavedViews((prev) => [...prev, created]);
+      setSaveName(null);
+    } catch {
+      setViewError("보기를 저장하지 못했습니다. 이름과 연결 상태를 확인해 주세요.");
+    } finally {
+      setSavingView(false);
+    }
   };
 
   const applyView = (v: SavedView) => {
-    const next = new URLSearchParams();
-    if (v.layout !== "board") next.set("view", v.layout);
-    for (const [k, val] of Object.entries(v.filters)) {
-      if (val) next.set(k, val);
-    }
-    setParams(next, { replace: true });
+    setParams(taskViewParams(v), { replace: true });
+    setMoreFiltersOpen(false);
   };
 
   const removeView = async (v: SavedView) => {
     if (!confirm(`저장된 뷰 '${v.name}' 을 삭제할까요?`)) return;
-    await viewsApi.remove(project.id, v.id);
-    setSavedViews((prev) => prev.filter((x) => x.id !== v.id));
+    try {
+      await viewsApi.remove(project.id, v.id);
+      setSavedViews((prev) => prev.filter((x) => x.id !== v.id));
+    } catch {
+      setViewError("저장된 뷰를 삭제하지 못했습니다.");
+    }
   };
 
   const toggleSelect = useCallback((taskId: string) => {
@@ -570,38 +558,12 @@ export function TaskBoardPage() {
   }, []);
 
   // MW-28: 보드·리스트 키보드 내비게이션 (/ 검색 포커스, J/K 이동, Enter 열기, X 일괄 선택)
-  const navigableTaskIds = useMemo(() => {
-    if (layout === "timeline") return [] as string[];
-    if (layout === "list") {
-      return doneMode === "hide" && stageGroup !== "done"
-        ? visible.filter((t) => t.stage !== "done").map((t) => t.id)
-        : visible.map((t) => t.id);
-    }
-    const ids: string[] = [];
-    for (const stage of boardStages) {
-      if (collapsedCols.has(stage.key)) continue;
-      const col = visible.filter((t) => t.stage === stage.key);
-      if (stage.key === "done") {
-        const part = partitionDoneByMonth(col, doneMode);
-        for (const t of part.expanded) ids.push(t.id);
-        for (const b of part.buckets) {
-          if (quickQuery.trim() || expandedMonths.has(`${stage.key}:${b.key}`)) {
-            for (const t of b.tasks) ids.push(t.id);
-          }
-        }
-      } else {
-        for (const t of col) ids.push(t.id);
-      }
-    }
-    return ids;
-  }, [layout, visible, boardStages, collapsedCols, doneMode, stageGroup, quickQuery, expandedMonths]);
-
   useEffect(() => {
-    if (openTaskId || layout === "timeline" || quickAction) return;
+    if (openTaskId || quickAction) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      const typing = e.target instanceof Element && Boolean(e.target.closest("input, textarea, select, [contenteditable='true']"));
+      if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector("dialog[open]")) return;
+      const target = e.target instanceof Element ? e.target : null;
+      const typing = Boolean(target?.closest("input, textarea, select, [contenteditable='true']"));
       if (typing) {
         if (e.key === "Escape" && target === quickSearchRef.current) {
           quickSearchRef.current?.blur();
@@ -614,8 +576,16 @@ export function TaskBoardPage() {
         quickSearchRef.current?.select();
         return;
       }
-      if (navigableTaskIds.length === 0) return;
+      if (e.defaultPrevented || e.isComposing || layout === "timeline" || layout === "calendar") return;
       const k = e.key.toLowerCase();
+      if (!["j", "k", "arrowup", "arrowdown", "enter", "escape", "x", "s", "p", "a", "l", "v", "d"].includes(k)) return;
+      if (k === "enter" && target?.closest("a, button, [role='button']")) return;
+      // 접힌 그룹과 더 보기 뒤의 일감을 건너뛰고 실제 화면 순서로 이동한다.
+      const navigableTaskIds = Array.from(
+        document.querySelectorAll<HTMLElement>(".board [data-task-id], .task-list-table [data-task-id], .task-tree [data-task-id]"),
+        (row) => row.dataset.taskId!,
+      );
+      if (navigableTaskIds.length === 0) return;
 
       // MW-46: 포커스(J/K) 또는 호버된 일감에 대해 즉시 단축키 팝오버 (S/P/A/L/V/D)
       const quickMap: Record<string, QuickActionKind> = {
@@ -629,7 +599,7 @@ export function TaskBoardPage() {
       if (canEdit && quickMap[k]) {
         const activeId =
           (focusedTaskId && navigableTaskIds.includes(focusedTaskId) ? focusedTaskId : null) ?? hoveredTaskIdRef.current;
-        if (activeId) {
+        if (activeId && navigableTaskIds.includes(activeId)) {
           e.preventDefault();
           setFocusedTaskId(activeId);
           const rect = document.querySelector(`[data-task-id="${activeId}"]`)?.getBoundingClientRect() ?? null;
@@ -651,7 +621,7 @@ export function TaskBoardPage() {
       } else if (k === "k" || e.key === "ArrowUp") {
         e.preventDefault();
         setFocusedTaskId((cur) => {
-          const idx = cur ? navigableTaskIds.indexOf(cur) : 0;
+          const idx = cur ? Math.max(0, navigableTaskIds.indexOf(cur)) : 0;
           const nextId = navigableTaskIds[(idx - 1 + navigableTaskIds.length) % navigableTaskIds.length];
           requestAnimationFrame(() =>
             document.querySelector(`[data-task-id="${nextId}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
@@ -660,7 +630,7 @@ export function TaskBoardPage() {
         });
       } else if (e.key === "Enter" && focusedTaskId && navigableTaskIds.includes(focusedTaskId)) {
         e.preventDefault();
-        navigate(`/projects/${project.id}/tasks/${focusedTaskId}`);
+        navigate(taskPath(focusedTaskId));
       } else if (k === "x" && canEdit && focusedTaskId && navigableTaskIds.includes(focusedTaskId)) {
         e.preventDefault();
         toggleSelect(focusedTaskId);
@@ -670,48 +640,55 @@ export function TaskBoardPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openTaskId, layout, quickAction, navigableTaskIds, focusedTaskId, canEdit, navigate, project.id, toggleSelect]);
+  }, [openTaskId, layout, quickAction, focusedTaskId, canEdit, navigate, taskPath, toggleSelect]);
 
-  const runBulk = async (patch: Omit<TaskBulkRequest, "task_ids">) => {
-    const ids = [...selectedIds];
-    if (ids.length === 0 || bulkBusy) return;
-    if (patch.delete && !confirm(`선택한 일감 ${ids.length}건을 삭제할까요?`)) return;
-    const prevSnapshots = tasks.filter((t) => ids.includes(t.id));
+  const selectedTasks = useMemo(() => tasks.filter((t) => selectedIds.has(t.id)), [tasks, selectedIds]);
+  const runBulk = async (patch: Omit<TaskBulkRequest, "task_ids" | "expected_versions">) => {
+    const ids = selectedTasks.map((t) => t.id);
+    if (!ids.length || bulkBusy) return false;
+    if (ids.length > 200) {
+      setViewError("한 번에 최대 200건까지 편집할 수 있습니다.");
+      return false;
+    }
+    if (patch.delete && !confirm(`선택한 일감 ${ids.length}건을 삭제할까요?`)) return false;
+    const versions = Object.fromEntries(selectedTasks.map((t) => [t.id, t.updated_at]));
+    setViewError("");
     setBulkBusy(true);
     try {
-      const res = await tasksApi.bulk(project.id, { task_ids: ids, ...patch });
+      const res = await tasksApi.bulk(project.id, {
+        task_ids: ids, expected_versions: patch.delete ? undefined : versions, ...patch,
+      });
       if (patch.delete) {
         const gone = new Set(ids);
         setTasks((prev) => prev.filter((t) => !gone.has(t.id)));
-        pushUndo(`일감 ${ids.length}건을 휴지통으로 이동했습니다`, async () => {
+        pushUndo(`일감 ${res.affected}건을 휴지통으로 이동했습니다`, async () => {
           await Promise.all(ids.map((id) => trashApi.restore(project.id, "task", id)));
-          const refreshed = await tasksApi.list(project.id);
-          setTasks(refreshed);
+          await refresh();
         });
       } else if (res.tasks.length > 0) {
         const byId = new Map(res.tasks.map((t) => [t.id, t]));
         setTasks((prev) => prev.map((t) => byId.get(t.id) ?? t));
-        pushUndo(`일감 ${res.tasks.length}건을 일괄 수정했습니다`, async () => {
-          const restored = await Promise.all(
-            prevSnapshots.map((prev) =>
-              tasksApi.update(project.id, prev.id, {
-                stage: prev.stage,
-                priority: prev.priority,
-                assignee_id: prev.assignee_id,
-                cycle_id: prev.cycle_id,
-                milestone_id: prev.milestone_id,
-                version: prev.version,
-                tags: [...prev.tags],
-              }),
-            ),
-          );
-          const restoredById = new Map(restored.map((t) => [t.id, t]));
-          setTasks((prev) => prev.map((t) => restoredById.get(t.id) ?? t));
+        const changes = selectedTasks.flatMap((before) => {
+          const after = byId.get(before.id);
+          if (!after) return [];
+          const inverse = bulkInverse(before, after, patch);
+          return inverse ? [{ after, inverse }] : [];
         });
+        if (changes.length) {
+          const label = patch.due_date === undefined ? "일괄 수정했습니다" : patch.due_date ? "마감일을 변경했습니다" : "마감일을 해제했습니다";
+          pushUndo(`일감 ${changes.length}건 ${label}`, () => undoEdits(changes));
+        }
       }
       setSelectedIds(new Set());
       setBulkTag("");
       setBulkVersion("");
+      return true;
+    } catch (error) {
+      setViewError(error instanceof ApiError && error.status === 409
+        ? "선택한 일감에 새 변경이 있습니다. 일괄 편집을 적용하지 않았습니다."
+        : "일괄 편집을 완료하지 못했습니다. 선택한 일감을 확인해 주세요.");
+      await refresh();
+      return false;
     } finally {
       setBulkBusy(false);
     }
@@ -722,7 +699,7 @@ export function TaskBoardPage() {
       key={task.id}
       task={task}
       taskKey={`${project.key}-${task.number}`}
-      href={`/projects/${project.id}/tasks/${task.id}`}
+      href={taskPath(task.id)}
       assignee={task.assignee_id ? usersById.get(task.assignee_id) : undefined}
       stages={stages}
       customFields={project.custom_fields}
@@ -908,63 +885,51 @@ export function TaskBoardPage() {
     );
   };
 
+  if (loadState !== "ready" && !stages.length) {
+    return (
+      <div className="card task-board-loading" role="status">
+        {loadState === "loading" ? "일감을 불러오는 중…" : (
+          <>
+            <span>일감을 불러오지 못했습니다.</span>
+            <button className="btn" disabled={refreshing} onClick={refresh}>다시 시도</button>
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
     <>
-      <section className="tiles" aria-label="단계별 현황 빠른 필터">
-        <button
-          type="button"
-          className={`tile fill-run ${stageGroup === "in_progress" ? "is-active" : ""}`}
-          aria-pressed={stageGroup === "in_progress"}
-          onClick={() => toggleStageGroup("in_progress")}
-          title="클릭하여 진행 중 일감만 보기"
-        >
-          <span className="tile-num">{countBase("in_progress")}</span>
-          <span className="tile-label">진행 중</span>
-        </button>
-        <button
-          type="button"
-          className={`tile fill-wait ${stageGroup === "review_qa" ? "is-active" : ""}`}
-          aria-pressed={stageGroup === "review_qa"}
-          onClick={() => toggleStageGroup("review_qa")}
-          title="클릭하여 리뷰·QA 대기 일감만 보기"
-        >
-          <span className="tile-num">{countBase("review", "qa")}</span>
-          <span className="tile-label">리뷰 · QA 대기</span>
-        </button>
-        <button
-          type="button"
-          className={`tile text-done ${stageGroup === "done" ? "is-active" : ""}`}
-          aria-pressed={stageGroup === "done"}
-          onClick={() => toggleStageGroup("done")}
-          title="클릭하여 완료 일감만 보기"
-        >
-          <span className="tile-num">{countBase("done")}</span>
-          <span className="tile-label">완료</span>
-        </button>
-        <button
-          type="button"
-          className={`tile ${stageGroup === "todo_backlog" ? "is-active" : ""}`}
-          aria-pressed={stageGroup === "todo_backlog"}
-          onClick={() => toggleStageGroup("todo_backlog")}
-          title="클릭하여 백로그·할 일만 보기"
-        >
-          <span className="tile-num">{countBase("backlog", "todo")}</span>
-          <span className="tile-label">대기 중</span>
-        </button>
-      </section>
+      {loadState === "error" && (
+        <div className="task-view-notice" role="alert">
+          새로고침하지 못해 마지막으로 불러온 일감을 표시합니다.
+          <button className="btn btn-sm" disabled={refreshing} onClick={refresh}>다시 시도</button>
+        </div>
+      )}
+      <TaskOverview stages={visibleStages} stageCounts={stageCounts} attention={attention} view={view} onFilter={setParam} />
+      {viewError && (
+        <div className="task-view-notice" role="alert">
+          {viewError}
+          <button className="icon-btn" aria-label="오류 닫기" onClick={() => setViewError("")}><CloseIcon size={12} /></button>
+        </div>
+      )}
 
       <div className="board-toolbar">
         {can("create") ? (
           <form onSubmit={create} className="board-create">
-            <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="새 일감 제목을 입력하세요" />
-            <button type="submit" className="btn btn-primary" disabled={!newTitle.trim()}>
+            <input
+              disabled={creating} value={newTitle} onChange={(e) => setNewTitle(e.target.value)}
+              maxLength={200} aria-label="새 일감 제목"
+              placeholder={createDue ? `${formatDate(createDue)} 마감 일감 제목` : "새 일감 제목을 입력하세요"}
+            />
+            <button type="submit" className="btn btn-primary" disabled={creating || !newTitle.trim()}>
               <PlusIcon size={11} /> 일감 등록
             </button>
           </form>
         ) : (
           <span className="board-create muted readonly-note">보기 권한만 있어 일감을 등록할 수 없습니다.</span>
         )}
-        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <div className="row board-actions">
           <RefreshButton refreshing={refreshing} lastUpdated={lastUpdated} onClick={refresh} shortcut />
           <Link to={`/projects/${project.id}/triage`} className="btn btn-sm" title="트리아지 / 인테이크 대기열">
             트리아지{triageCount > 0 && <span className="pill tone-wait" style={{ marginLeft: 5 }}>{triageCount}</span>}
@@ -981,6 +946,7 @@ export function TaskBoardPage() {
               ["board", "보드"],
               ["list", "리스트"],
               ["timeline", "타임라인"],
+              ["calendar", "달력"],
             ] as const).map(([v, label]) => (
               <button key={v} aria-pressed={layout === v} onClick={() => setParam("view", v)}>
                 {label}
@@ -991,7 +957,7 @@ export function TaskBoardPage() {
       </div>
 
       {/* MW-16: 핵심 정리 컨트롤 바 (즉시 검색 · 완료 월별 묶음 · 그룹핑 · 밀도 · 상세 필터 토글) */}
-      <div className="organize-bar">
+      <div className={`organize-bar ${moreFiltersOpen ? "filters-open" : ""}`}>
         <div className="segment" role="group" aria-label="작업자 필터">
           {(["all", "me", "none"] as const).map((f) => (
             <button key={f} aria-pressed={assignee === f} onClick={() => setParam("assignee", f)}>
@@ -1004,12 +970,15 @@ export function TaskBoardPage() {
           <SearchIcon size={12} />
           <input
             ref={quickSearchRef}
-            value={quickQuery}
-            onChange={(e) => setParam("q", e.target.value)}
+            value={searchText}
+            onChange={(e) => {
+              setSearchText(e.target.value);
+              setParam("q", e.target.value);
+            }}
             placeholder="키·제목·#레이블 필터 (/)"
           />
-          {quickQuery && (
-            <button type="button" className="icon-btn" onClick={() => setParam("q", "")} aria-label="검색어 지우기">
+          {searchText && (
+            <button type="button" className="icon-btn" onClick={() => { setSearchText(""); setParam("q", ""); quickSearchRef.current?.focus(); }} aria-label="검색어 지우기">
               <CloseIcon size={11} />
             </button>
           )}
@@ -1017,19 +986,23 @@ export function TaskBoardPage() {
 
         <select
           className="filter-select"
-          value={doneMode}
+          value={groupDone ? doneMode : doneMode === "hide" ? "hide" : "all"}
           onChange={(e) => setDoneMode(e.target.value as DoneDisplayMode)}
           aria-label="완료 일감 표시 방식"
           title="완료 컬럼 정리 방식"
         >
-          <option value="version">완료: 버전별 묶음</option>
-          <option value="monthly">완료: 이번 달 펼침 (이전 월 묶음)</option>
-          <option value="recent7">완료: 최근 7일만 펼침</option>
+          {groupDone && (
+            <>
+              <option value="version">완료: 버전별 묶음</option>
+              <option value="monthly">완료: 이번 달 펼침 (이전 월 묶음)</option>
+              <option value="recent7">완료: 최근 7일만 펼침</option>
+            </>
+          )}
           <option value="hide">완료: 모두 숨김 (진행 집중)</option>
-          <option value="all">완료: 전체 펼침</option>
+          <option value="all">{groupDone ? "완료: 전체 펼침" : "완료 포함"}</option>
         </select>
 
-        {allVersions.length > 0 && (
+        {(allVersions.length > 0 || versionFilter) && (
           <select
             className="filter-select"
             value={versionFilter}
@@ -1039,6 +1012,7 @@ export function TaskBoardPage() {
           >
             <option value="">모든 버전</option>
             <option value="none">버전 미지정</option>
+            {versionFilter && versionFilter !== "none" && !allVersions.includes(versionFilter) && <option value={versionFilter}>{versionFilter}</option>}
             {allVersions.map((v) => (
               <option key={v} value={v}>
                 {v}
@@ -1047,15 +1021,16 @@ export function TaskBoardPage() {
           </select>
         )}
 
-        {layout !== "timeline" && (
+        {showGrouping && (
           <select
             className="filter-select"
-            value={layout === "board" ? boardGroupBy : listGroupBy}
+            value={view.hierarchy ? "hierarchy" : layout === "board" ? boardGroupBy : listGroupBy}
             onChange={(e) => setParam("group", e.target.value)}
             aria-label="그룹핑 기준"
             title={layout === "board" ? "보드 스윔레인 묶기" : "리스트 섹션 묶기"}
           >
             {layout === "list" && <option value="stage">그룹: 단계별</option>}
+            {layout === "list" && <option value="hierarchy">그룹: 상하위 구조</option>}
             <option value="none">{layout === "board" ? "스윔레인: 없음" : "그룹: 없음 (평면)"}</option>
             {allVersions.length > 0 && <option value="version">그룹: 버전별</option>}
             <option value="priority">그룹: 우선순위별</option>
@@ -1065,7 +1040,7 @@ export function TaskBoardPage() {
           </select>
         )}
 
-        {layout !== "timeline" && (
+        {showGrouping && (
           <button
             type="button"
             className={`btn btn-sm ${compact ? "btn-accent" : ""}`}
@@ -1079,17 +1054,17 @@ export function TaskBoardPage() {
 
         <button
           type="button"
-          className={`btn btn-sm ${showAdvancedFilters ? "btn-primary" : ""}`}
-          aria-expanded={showAdvancedFilters}
+          className={`btn btn-sm filter-toggle ${moreFiltersOpen ? "btn-primary" : ""}`}
+          aria-expanded={moreFiltersOpen}
           onClick={() => setMoreFiltersOpen((o) => !o)}
         >
-          필터{advancedFilterCount > 0 && <span className="pill tone-wait" style={{ marginLeft: 4 }}>{advancedFilterCount}</span>}
+          필터{advancedFilterCount > 0 && <span className="pill tone-wait">{advancedFilterCount}</span>}
         </button>
 
         {hasFilters && (
           <button
             type="button"
-            className="btn btn-sm btn-ghost"
+            className="btn btn-sm btn-ghost filter-reset"
             onClick={() => {
               setSavedDoneMode(null);
               persistDoneMode(project.id, null);
@@ -1100,56 +1075,45 @@ export function TaskBoardPage() {
           </button>
         )}
         {can("create") && (
-          <button type="button" className="btn btn-sm" onClick={saveCurrentView}>
+          <button type="button" className="btn btn-sm" aria-expanded={saveName !== null} onClick={() => setSaveName((name) => name === null ? "" : null)}>
             + 뷰 저장
           </button>
         )}
-        {visible.length > 0 && (
-          <div className="menu-anchor">
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setExportOpen((o) => !o)}
-              title="현재 필터된 일감 내보내기"
-            >
-              {exportCopied ? "표 복사됨 ✓" : "내보내기"}
-            </button>
-            {exportOpen && (
-              <div className="popover move-project-menu">
-                <button
-                  type="button"
-                  className="menu-item"
-                  onClick={() => {
-                    const csv = tasksToCsv(visible, { projectKey: project.key, stages: visibleStages, usersById });
-                    saveBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `${project.key}-tasks-${todayYmd()}.csv`);
-                    setExportOpen(false);
-                  }}
-                >
-                  <span>CSV 다운로드</span>
-                  <span className="muted">Excel 호환 ({visible.length}건)</span>
-                </button>
-                <button
-                  type="button"
-                  className="menu-item"
-                  onClick={async () => {
-                    const md = tasksToMarkdownTable(visible, { projectKey: project.key, stages: visibleStages, usersById });
-                    await navigator.clipboard?.writeText(md);
-                    setExportOpen(false);
-                    setExportCopied(true);
-                    window.setTimeout(() => setExportCopied(false), 1800);
-                  }}
-                >
-                  <span>Markdown 표 복사</span>
-                  <span className="muted">클립보드</span>
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+        <TaskViewShare project={project} view={view} savedViews={savedViews} visible={visible}
+          stages={visibleStages} usersById={usersById} today={today} />
       </div>
 
-      {showAdvancedFilters && (
+      {saveName !== null && (
+        <form className="task-save-form" onSubmit={saveCurrentView}>
+          <input
+            autoFocus
+            value={saveName}
+            maxLength={60}
+            aria-label="저장할 뷰 이름"
+            placeholder="예: 이번 주에 마감하는 내 일감"
+            onChange={(e) => setSaveName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) setSaveName(null); }}
+          />
+          <button type="submit" className="btn btn-sm btn-primary" disabled={!saveName.trim() || savingView}>저장</button>
+          <button type="button" className="btn btn-sm" onClick={() => setSaveName(null)}>취소</button>
+          <span className="muted">프로젝트 멤버 모두에게 표시됩니다.</span>
+        </form>
+      )}
+
+      {moreFiltersOpen && (
         <div className="filter-bar is-advanced">
+          <select className="filter-select" value={stageGroup} onChange={(e) => setParam("sg", e.target.value)} aria-label="단계 필터">
+            <option value="">모든 단계</option>
+            <option value="open">미완료</option>
+            <option value="todo_backlog">대기 중</option>
+            <option value="review_qa">{stageFilterLabel("review_qa", visibleStages)}</option>
+            {visibleStages.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+          </select>
+          <select className="filter-select" value={view.involvement} onChange={(e) => setParam("by", e.target.value)} aria-label="참여 필터">
+            <option value="">모든 참여 유형</option>
+            <option value="watching">구독 중</option>
+            <option value="reported">내가 등록</option>
+          </select>
           <select
             className="filter-select"
             value={["all", "me", "none"].includes(assignee) ? "" : assignee}
@@ -1225,9 +1189,7 @@ export function TaskBoardPage() {
             ))}
           <select className="filter-select" value={dueFilter} onChange={(e) => setParam("due", e.target.value)} aria-label="마감일 필터">
             <option value="">모든 일정</option>
-            <option value="overdue">마감 지남</option>
-            <option value="soon">마감 임박 (2일 이내)</option>
-            <option value="has_due">마감일 있음</option>
+            {Object.entries(DUE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
           <select className="filter-select" value={sort} onChange={(e) => setParam("sort", e.target.value)} aria-label="정렬">
             <option value="number">번호순</option>
@@ -1238,11 +1200,18 @@ export function TaskBoardPage() {
         </div>
       )}
 
-      {(savedViews.length > 0 || hiddenDoneCount > 0 || stageGroup) && (
+      {(savedViews.length > 0 || hiddenDoneCount > 0 || hasFilters) && (
         <div className="saved-views-bar">
+          {hasFilters && <strong className="muted" role="status">{visible.length}건</strong>}
+          {advancedFilters.map(([key, label]) => (
+            <span key={key} className="conn-chip task-filter-chip">
+              {label}
+              <button type="button" className="chip-del" onClick={() => setParam(key, "")} aria-label={`${label} 필터 해제`}>×</button>
+            </span>
+          ))}
           {stageGroup && (
             <span className="conn-chip tone-run">
-              단계 필터: {{ in_progress: "진행 중", review_qa: "리뷰 · QA 대기", done: "완료", todo_backlog: "대기 중" }[stageGroup]}
+              {stageFilterLabel(stageGroup, visibleStages)}
               <button type="button" className="chip-del" onClick={() => setParam("sg", "")} title="필터 해제">
                 ×
               </button>
@@ -1275,6 +1244,10 @@ export function TaskBoardPage() {
             </span>
           ))}
         </div>
+      )}
+
+      {layout === "board" && !visible.length && hasFilters && (
+        <div className="task-view-notice" role="status">조건에 맞는 일감이 없습니다. 필터를 해제하면 전체 목록을 볼 수 있습니다.</div>
       )}
 
       {layout === "board" && (
@@ -1323,7 +1296,23 @@ export function TaskBoardPage() {
         </div>
       )}
 
-      {layout === "list" && (
+      {view.hierarchy && (
+        <TaskHierarchyView
+          board={context}
+          visible={visible}
+          usersById={usersById}
+          compact={compact}
+          focusedTaskId={focusedTaskId}
+          selectedIds={selectedIds}
+          onToggleSelect={toggleSelect}
+          onToggleAll={toggleAllVisible}
+          onMoveStage={moveStage}
+          onMoveParent={(id, parent_id) => patchTask(id, { parent_id })}
+          onHoverTask={(id) => { hoveredTaskIdRef.current = id; }}
+        />
+      )}
+
+      {layout === "list" && !view.hierarchy && (
         <TaskListView
           projectId={project.id}
           projectKey={project.key}
@@ -1351,17 +1340,34 @@ export function TaskBoardPage() {
         <TaskTimelineView
           projectId={project.id}
           projectKey={project.key}
-          tasks={doneMode === "hide" && stageGroup !== "done" ? visible.filter((t) => t.stage !== "done") : visible}
+          tasks={visible}
           milestones={milestones}
           usersById={usersById}
           canEdit={canEdit}
-          onPatchTask={patchTask}
+          onPatchTask={async (id, patch) => { await patchTask(id, patch); }}
+        />
+      )}
+
+      {layout === "calendar" && (
+        <TaskCalendarView
+          projectId={project.id}
+          projectKey={project.key}
+          tasks={visible}
+          stages={visibleStages}
+          usersById={usersById}
+          canEdit={canEdit}
+          day={selectedDay}
+          today={today}
+          onSelect={(day) => setParam("day", day)}
+          onChangeDue={(id, due_date) => patchTask(id, { due_date })}
         />
       )}
 
       {selectedIds.size > 0 && canEdit && (
         <div className="bulk-bar" role="region" aria-label="일괄 편집">
           <strong className="mono">{selectedIds.size}건 선택</strong>
+          <BulkDeadline tasks={selectedTasks} projectKey={project.key} busy={bulkBusy}
+            onApply={(due_date) => runBulk({ due_date })} />
           <select
             className="filter-select"
             value=""
@@ -1408,6 +1414,16 @@ export function TaskBoardPage() {
               </option>
             ))}
           </select>
+          {milestones.length > 0 && (
+            <select className="filter-select" value="" disabled={bulkBusy} aria-label="일괄 마일스톤 변경"
+              onChange={(e) => {
+                if (e.target.value) void runBulk({ milestone_id: e.target.value === "__none__" ? null : e.target.value });
+              }}>
+              <option value="">마일스톤…</option>
+              <option value="__none__">마일스톤 해제</option>
+              {milestones.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          )}
           {cycles.length > 0 && (
             <select
               className="filter-select"
@@ -1507,7 +1523,8 @@ export function TaskBoardPage() {
           );
         })()}
 
-      <UndoToast entry={undoEntry} onDismiss={() => setUndoEntry(null)} />
+      <UndoToast key={undoEntry?.id} entry={undoEntry}
+        onDismiss={() => setUndoEntry((current) => current?.id === undoEntry?.id ? null : current)} />
 
       <Outlet context={context} />
     </>

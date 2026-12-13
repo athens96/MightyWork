@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { searchApi } from "../../api";
-import { BoardIcon, DocIcon } from "../../components/icons";
+import { BoardIcon, DocIcon, SparklesIcon } from "../../components/icons";
 import type { SearchHit } from "../../types";
 import { STAGE_TONE } from "../tasks/tones";
 import { useCurrentProject } from "./ProjectLayout";
@@ -44,6 +44,11 @@ export function SearchPage() {
     <div className="search">
       <p className="dash-sub search-summary">
         {!q ? "검색어를 입력하세요." : hits === null ? "검색 중…" : `'${q}' 검색 결과 · 일감 ${tasks.length} · 위키 ${wiki.length}`}
+        {q && q.length <= 500 && (
+          <Link to={`/projects/${project.id}/knowledge?${new URLSearchParams({ tab: "brief", q })}`} className="btn btn-sm btn-ghost">
+            <SparklesIcon size={12} /> 지식 브리핑
+          </Link>
+        )}
       </p>
       {hits && hits.length === 0 && q && <div className="card empty">일치하는 일감이나 위키가 없습니다.</div>}
       {[

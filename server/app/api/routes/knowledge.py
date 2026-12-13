@@ -60,6 +60,7 @@ class PageLinks(BaseModel):
     outgoing: list[OutgoingLink]  # 이 문서가 링크한 문서
     backlinks: list[WikiPageSummary]  # 이 문서를 링크한 문서
     tasks: list[TaskRef]  # 이 문서가 언급한 일감
+    incoming_tasks: list[TaskRef]  # 설명에서 이 문서를 참조한 일감
     missing_tasks: list[int]  # 언급했지만 없는 일감 번호
 
 
@@ -70,10 +71,20 @@ def page_links(project: ProjectDep, page_id: str, db: DbDep) -> PageLinks:
     outgoing = [OutgoingLink(title=t, page_id=(p.id if (p := by_title.get(norm_title(t))) else None)) for t in link_targets(page.content)]
     tasks_by_number = {t.number: t for t in db.tasks.list(lambda t: t.project_id == project.id and t.deleted_at is None)}
     numbers = task_numbers(page.content, project.key)
+    incoming = [
+        t for t in tasks_by_number.values()
+        if t.triage_status is None and "[[" in t.description
+        and any((target := by_title.get(norm_title(title))) and target.id == page.id for title in link_targets(t.description))
+    ]
+
+    def task_ref(task):
+        return TaskRef(id=task.id, number=task.number, title=task.title, stage=task.stage)
+
     return PageLinks(
         outgoing=outgoing,
         backlinks=[WikiPageSummary(**p.model_dump()) for p in sorted(backlinks(db, project, page), key=lambda p: p.title)],
-        tasks=[TaskRef(**tasks_by_number[n].model_dump(include={"id", "number", "title", "stage"})) for n in numbers if n in tasks_by_number],
+        tasks=[task_ref(tasks_by_number[n]) for n in numbers if n in tasks_by_number],
+        incoming_tasks=[task_ref(t) for t in sorted(incoming, key=lambda t: t.number)],
         missing_tasks=[n for n in numbers if n not in tasks_by_number],
     )
 

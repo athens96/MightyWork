@@ -35,3 +35,23 @@ describe("draftStorage", () => {
     expect(loadDraft("bad")).toBeNull();
   });
 });
+
+it("restores the original revision and falls back to saving only the draft on quota errors", () => {
+  store.clear();
+  expect(saveDraft("doc", { content: "수정" }, "v1", { content: "원본" })).toBe(true);
+  expect(loadDraft("doc")).toMatchObject({ data: { content: "수정" }, base: { content: "원본" }, baseUpdatedAt: "v1" });
+  const save = localStorage.setItem;
+  try {
+    localStorage.setItem = (key, value) => {
+      if (JSON.parse(value).base) throw new Error("quota");
+      save(key, value);
+    };
+    expect(saveDraft("doc", { content: "두 번째 수정" }, "v1", { content: "원본" })).toBe(true);
+    expect(loadDraft("doc")?.base).toBeUndefined();
+    expect(loadDraft("doc")?.data).toEqual({ content: "두 번째 수정" });
+    localStorage.setItem = () => { throw new Error("no storage"); };
+    expect(saveDraft("other", "수정", "v2")).toBe(false);
+  } finally {
+    localStorage.setItem = save;
+  }
+});

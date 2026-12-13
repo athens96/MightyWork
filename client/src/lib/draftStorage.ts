@@ -4,6 +4,7 @@ export interface SavedDraft<T> {
   data: T;
   savedAt: number;
   baseUpdatedAt?: string;
+  base?: T;
 }
 
 const PREFIX = "mw:draft:";
@@ -22,12 +23,15 @@ export function loadDraft<T>(key: string): SavedDraft<T> | null {
   }
 }
 
-export function saveDraft<T>(key: string, data: T, baseUpdatedAt?: string): void {
+export function saveDraft<T>(key: string, data: T, baseUpdatedAt?: string, base?: T): boolean {
+  const payload: SavedDraft<T> = { data, savedAt: Date.now(), baseUpdatedAt, base };
   try {
-    const payload: SavedDraft<T> = { data, savedAt: Date.now(), baseUpdatedAt };
     localStorage.setItem(PREFIX + key, JSON.stringify(payload));
+    return true;
   } catch {
-    // ignore storage quota errors
+    // 저장 공간이 부족한 경우에도 사용자가 입력한 원고부터 보관한다.
+    if (base !== undefined) return saveDraft(key, data, baseUpdatedAt);
+    return false;
   }
 }
 

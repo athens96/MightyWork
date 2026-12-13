@@ -18,9 +18,10 @@ import type {
   WikiPageSummary,
 } from "../../types";
 import { useCurrentProject } from "../projects/ProjectLayout";
+import { KnowledgeBriefPanel } from "./KnowledgeBriefPanel";
 import { ProjectGraphView } from "./ProjectGraphView";
 
-type Tab = "glossary" | "review" | "graph" | "qa";
+type Tab = "brief" | "glossary" | "review" | "graph" | "qa";
 
 const ENTITY_KIND_LABEL: Record<EntityKind, string> = {
   system: "시스템",
@@ -45,12 +46,15 @@ const RELATION_KIND_LABEL: Record<RelationKind, string> = {
 const STATUS_LABEL: Record<ReviewStatus, string> = { pending: "대기", approved: "승인", rejected: "거절" };
 const STATUS_TONE: Record<ReviewStatus, string> = { pending: "tone-wait", approved: "tone-done", rejected: "tone-stop" };
 
-/** 프로젝트 지식 베이스: 용어집 · 엔티티/관계 추출 리뷰 큐 · 전체 그래프 · 그래프 Q&A */
+/** 프로젝트 지식 베이스: 브리핑 · 용어집 · 엔티티/관계 추출 리뷰 큐 · 전체 그래프 · 그래프 Q&A */
 export function KnowledgePage() {
   const project = useCurrentProject();
   const [params, setParams] = useSearchParams();
-  const tab = (params.get("tab") as Tab) || "glossary";
+  const requested = params.get("tab");
+  const tab: Tab = requested === "glossary" || requested === "review" || requested === "graph" || requested === "qa" ? requested : "brief";
   const setTab = (next: Tab) => setParams({ tab: next }, { replace: true });
+  const item = params.get("item");
+  const showCatalog = tab !== "brief";
 
   const canCreate = can(project, "create");
   const canEdit = can(project, "edit");
@@ -85,16 +89,25 @@ export function KnowledgePage() {
   const [error, setError] = useState<string | null>(null);
 
   const reloadAll = useCallback(() => {
-    wikiApi.list(project.id).then(setPages, () => {});
     knowledgeApi.listGlossary(project.id).then(setTerms, () => {});
     knowledgeApi.listEntities(project.id).then(setEntities, () => {});
     knowledgeApi.listRelations(project.id).then(setRelations, () => {});
-    knowledgeApi.fullGraph(project.id).then(setGraph, () => {});
   }, [project.id]);
 
   useEffect(() => {
-    reloadAll();
-  }, [reloadAll]);
+    if (showCatalog) reloadAll();
+  }, [reloadAll, showCatalog]);
+
+  useEffect(() => {
+    if (item && (tab === "glossary" || tab === "review")) {
+      document.getElementById(`kb-${item}`)?.scrollIntoView({ block: "center" });
+    }
+  }, [tab, item, terms, entities]);
+
+  useEffect(() => {
+    if (tab === "glossary") wikiApi.list(project.id).then(setPages, () => {});
+    if (tab === "graph") knowledgeApi.fullGraph(project.id).then(setGraph, () => {});
+  }, [project.id, tab]);
 
   const addTerm = async (e: FormEvent) => {
     e.preventDefault();
@@ -201,8 +214,11 @@ export function KnowledgePage() {
     <div className="knowledge-hub">
       <div className="kb-bar">
         <div className="segment">
+          <button aria-pressed={tab === "brief"} onClick={() => setTab("brief")}>
+            <SparklesIcon size={12} /> 지식 브리핑
+          </button>
           <button aria-pressed={tab === "glossary"} onClick={() => setTab("glossary")}>
-            용어집 ({terms.length})
+            용어집 {tab !== "brief" && `(${terms.length})`}
           </button>
           <button aria-pressed={tab === "review"} onClick={() => setTab("review")}>
             추출 · 리뷰 큐 {pendingCount > 0 && <span className="pill tone-wait">{pendingCount}</span>}
@@ -217,6 +233,8 @@ export function KnowledgePage() {
       </div>
 
       {error && <p className="error">{error}</p>}
+
+      {tab === "brief" && <KnowledgeBriefPanel key={JSON.stringify([project.id, params.get("focus"), params.get("q")])} />}
 
       {/* 1) 프로젝트 용어집 */}
       {tab === "glossary" && (
@@ -255,7 +273,7 @@ export function KnowledgePage() {
                 const broader = t.broader_id ? termById.get(t.broader_id) : undefined;
                 const narrower = terms.filter((c) => c.broader_id === t.id);
                 return (
-                  <div key={t.id} className="glossary-row">
+                  <div key={t.id} id={`kb-${t.id}`} className={`glossary-row${item === t.id ? " kb-highlight" : ""}`}>
                     <div className="row">
                       <span className="row-main">
                         <span className="row-title">
@@ -357,7 +375,7 @@ export function KnowledgePage() {
           ) : (
             <div className="card rows">
               {shownEntities.map((ent) => (
-                <div key={ent.id} className="row">
+                <div key={ent.id} id={`kb-${ent.id}`} className={`row${item === ent.id ? " kb-highlight" : ""}`}>
                   <span className="key-badge">{ENTITY_KIND_LABEL[ent.kind]}</span>
                   <span className="row-main">
                     <span className="row-title">

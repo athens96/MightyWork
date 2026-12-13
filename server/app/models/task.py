@@ -135,6 +135,7 @@ class TaskCreate(TaskBase):
 class TaskUpdate(BaseModel):
     """PATCH: 보낸 필드만 반영된다."""
 
+    expected_updated_at: datetime | None = Field(default=None, exclude=True)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
     stage: PipelineStage | None = None

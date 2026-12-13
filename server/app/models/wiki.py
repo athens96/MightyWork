@@ -60,6 +60,9 @@ class WikiPage(Entity, WikiPageBase):
     updated_by: str
     deleted_at: datetime | None = None  # 휴지통 이동 시각 (None 이면 활성)
     deleted_by: str | None = None
+    verified_at: datetime | None = None
+    verified_by: str | None = None
+    verify_valid_days: int | None = None
 
 
 class WikiPageCreate(WikiPageBase):

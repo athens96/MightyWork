@@ -7,6 +7,8 @@ from pydantic import BaseModel
 
 from app.db import Database
 from app.models.project import Project
+from app.models.task import Task, TaskLink
+from app.models.wiki import WikiPage
 from app.services.links import link_targets, norm_title, pages_by_title, project_pages, task_numbers
 
 NodeKind = Literal["wiki", "task", "glossary", "entity"]
@@ -46,6 +48,12 @@ class ProjectGraph(BaseModel):
 def project_edges(db: Database, project: Project) -> tuple[dict[str, GraphNode], list[GraphEdge]]:
     pages = project_pages(db, project)
     tasks = db.tasks.list(lambda t: t.project_id == project.id and t.deleted_at is None)
+    return document_graph(project, pages, tasks, db.task_links.list(lambda link: link.project_id == project.id))
+
+
+def document_graph(
+    project: Project, pages: list[WikiPage], tasks: list[Task], links: list[TaskLink]
+) -> tuple[dict[str, GraphNode], list[GraphEdge]]:
     by_title = pages_by_title(pages)
     by_number = {t.number: t for t in tasks}
 
@@ -78,7 +86,7 @@ def project_edges(db: Database, project: Project) -> tuple[dict[str, GraphNode],
         if t.parent_id:
             add(f"task:{t.id}", f"task:{t.parent_id}", "parent")
 
-    for tl in db.task_links.list(lambda l: l.project_id == project.id):
+    for tl in links:
         add(f"task:{tl.source_id}", f"task:{tl.target_id}", "task_link", tl.kind.value)
 
     return nodes, [GraphEdge(source=s, target=d, kind=k, label=lbl) for s, d, k, lbl in sorted(edges, key=lambda x: (x[0], x[1], x[2], x[3] or ""))]

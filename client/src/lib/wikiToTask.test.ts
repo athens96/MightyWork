@@ -32,3 +32,16 @@ describe("wikiToTask", () => {
     expect(injectTaskKeyIntoSelection(md, "존재하지 않는 텍스트", "MW-31")).toContain("- 관련 일감: MW-31");
   });
 });
+
+describe("위키 원문 보호", () => {
+  it("긴 펜스의 예제와 물결표 안의 체크리스트를 건너뛴다", () => {
+    const code = "~~~~md\n- [ ] 점검\n~~~~\n````md\n```\n- [ ] 점검\n````";
+    expect(injectTaskKeyIntoChecklist(code + "\n- [ ] 점검", "점검", "MW-9")).toBe(code + "\n- [ ] 점검 (MW-9)");
+  });
+  it("일감 목록의 JSON과 인라인 코드는 보존하고 중복 요청은 키를 하나만 남긴다", () => {
+    const example = '~~~mw-tasks\n{"preset":"today"}\n~~~\n`today`\n';
+    const linked = example + "today (MW-8)";
+    expect(injectTaskKeyIntoSelection(example + "today", "today", "MW-8")).toBe(linked);
+    expect(injectTaskKeyIntoSelection(linked, "today", "MW-8")).toBe(linked);
+  });
+});

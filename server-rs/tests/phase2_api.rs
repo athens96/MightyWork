@@ -14,6 +14,9 @@ use mightywork_server::db::Database;
 use mightywork_server::security::{GoogleIdentity, GoogleVerifierFn};
 use mightywork_server::{create_app, AppState};
 
+#[path = "phase2_api/knowledge_brief.rs"]
+mod knowledge_brief;
+
 fn mock_google_verifier() -> GoogleVerifierFn {
     Arc::new(|credential: &str, _client_id: &str| {
         let cred = credential.to_string();
@@ -39,8 +42,11 @@ struct TestApp {
 
 impl TestApp {
     fn new() -> Self {
+        Self::with_settings(Settings::from_env())
+    }
+
+    fn with_settings(mut settings: Settings) -> Self {
         let dir = TempDir::new().unwrap();
-        let mut settings = Settings::from_env();
         settings.data_dir = dir.path().to_path_buf();
         settings.jwt_secret = "phase2-secret-0123456789".into();
         settings.google_client_id = "test-cid".into();
@@ -120,6 +126,69 @@ impl TestApp {
         assert_eq!(st, StatusCode::CREATED);
         (tok, proj["id"].as_str().unwrap().to_string())
     }
+}
+
+#[tokio::test]
+async fn wiki_links_include_only_tasks_referencing_the_resolved_page() {
+    let app = TestApp::new();
+    let (tok, pid) = app.setup().await;
+    let base = format!("/api/projects/{pid}");
+    let (_, page) = app
+        .req(
+            Method::POST,
+            &format!("{base}/wiki/pages"),
+            Some(&tok),
+            Some(json!({"title":"검토", "aliases":["QA 체크"], "content":"KH-1 KH-1 KH-5 KH-99"})),
+        )
+        .await;
+    let page_id = page["id"].as_str().unwrap();
+    let url = format!("{base}/wiki/pages/{page_id}/links");
+    for (i, description) in [
+        "[[검토]] 및 [[QA 체크|테스트]]",
+        "[[qa   체크#항목]]",
+        "`[[검토]]`\n\n~~~md\n[[검토]]\n~~~",
+        "무관한 [[다른 문서]]",
+        "[[검토]]",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (st, task) = app
+            .req(
+                Method::POST,
+                &format!("{base}/tasks"),
+                Some(&tok),
+                Some(json!({"title":format!("작업 {i}"), "description":description})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+        if i == 4 {
+            let tid = task["id"].as_str().unwrap();
+            let (st, _) = app.req(Method::DELETE, &format!("{base}/tasks/{tid}"), Some(&tok), None).await;
+            assert_eq!(st, StatusCode::NO_CONTENT);
+        }
+    }
+    let (_, other) = app
+        .req(Method::POST, "/api/projects", Some(&tok), Some(json!({"name":"별도", "key":"ZZ"})))
+        .await;
+    let other_id = other["id"].as_str().unwrap();
+    app.req(
+        Method::POST,
+        &format!("/api/projects/{other_id}/tasks"),
+        Some(&tok),
+        Some(json!({"title":"별도 일감", "description":"[[검토]]"})),
+    ).await;
+    let (st, result) = app.req(Method::GET, &url, Some(&tok), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(result["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(result["missing_tasks"], json!([5, 99]));
+    let incoming = result["incoming_tasks"].as_array().expect("incoming task links");
+    assert_eq!(incoming.len(), 2);
+    assert_eq!(incoming[0]["number"], 1);
+    assert_eq!(incoming[1]["number"], 2);
+    assert!(incoming[0].get("description").is_none());
+    let (st, _) = app.req(Method::GET, &url, None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -374,6 +443,36 @@ async fn sse_search_links_unlinked_mentions_and_graphs() {
         .unwrap()
         .iter()
         .any(|n| n["kind"] == "glossary"));
+}
+
+#[tokio::test]
+async fn calendar_view_persists_day_and_filters() {
+    let app = TestApp::new();
+    let (token, pid) = app.setup().await;
+    let url = format!("/api/projects/{pid}/views");
+    let filters = json!({"day": "2028-02-29", "cf_area": "앱", "done": "hide"});
+    let (status, created) = app
+        .req(
+            Method::POST,
+            &url,
+            Some(&token),
+            Some(json!({"name": "마감 달력", "layout": "calendar", "filters": filters})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let (status, views) = app.req(Method::GET, &url, Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(views[0]["layout"], "calendar");
+    assert_eq!(views[0]["filters"], filters);
+    let (status, _) = app
+        .req(
+            Method::POST,
+            &url,
+            Some(&token),
+            Some(json!({"name": "잘못된 보기", "layout": "bad", "filters": {}})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]
@@ -867,7 +966,7 @@ async fn wiki_share_and_vault_import() {
             Some(&tok),
             Some(json!({
                 "title": "공유 테스트 문서",
-                "content": "# 요약\n\n외부 공개 본문입니다.",
+                "content": "# 요약\n\n외부 공개 본문입니다.\n\n```mw-tasks\n{\"view\":\"internal-filter\"}\n```\n\n공개 꼬리말",
                 "tags": ["public"]
             })),
         )
@@ -904,6 +1003,14 @@ async fn wiki_share_and_vault_import() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(pub_doc["title"], "공유 테스트 문서");
     assert!(pub_doc["content"].as_str().unwrap().contains("외부 공개 본문입니다."));
+
+    let shared = pub_doc["content"].as_str().unwrap();
+    assert!(!shared.contains("internal-filter"));
+    assert!(shared.contains("공개 꼬리말"));
+    let (_, internal) = app
+        .req(Method::GET, &format!("/api/projects/{pid}/wiki/pages/{page_id}"), Some(&tok), None)
+        .await;
+    assert!(internal["content"].as_str().unwrap().contains("internal-filter"));
 
     // Rotate token -> old token returns 404, new token returns 200
     let (st, rotated) = app
@@ -1270,4 +1377,53 @@ async fn project_pulse_and_custom_fields() {
         )
         .await;
     assert_eq!(st, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn bulk_deadlines_validate_all_and_check_versions() {
+    let app = TestApp::new();
+    let (token, pid) = app.setup().await;
+    let url = format!("/api/projects/{pid}/tasks");
+    let bulk = format!("{url}/bulk");
+    let mut tasks = Vec::new();
+    for body in [json!({"title":"기획"}), json!({"title":"개발","start_date":"2027-02-15"})] {
+        let (_, task) = app.req(Method::POST, &url, Some(&token), Some(body)).await;
+        tasks.push(task);
+    }
+    let a = tasks[0]["id"].as_str().unwrap();
+    let b = tasks[1]["id"].as_str().unwrap();
+    // The first row and its FTS entry must be rolled back when the second version is stale.
+    let db = Database::open(app._dir.path()).unwrap();
+    let mut first_row = db.tasks.get(a).unwrap().unwrap();
+    let last_row = db.tasks.get(b).unwrap().unwrap();
+    first_row.title = "shouldrollback".into();
+    assert!(!db.tasks.update_many_if_version([
+        (&first_row, first_row.updated_at),
+        (&last_row, last_row.updated_at - chrono::Duration::seconds(1)),
+    ]).unwrap());
+    assert_eq!(db.tasks.get(a).unwrap().unwrap().title, "기획");
+    assert!(!db.engine.search_candidates(&pid, "shouldrollback").unwrap().0.contains(a));
+    let ids = json!([a, b, a]);
+    let (status, _) = app.req(Method::POST, &bulk, Some(&token),
+        Some(json!({"task_ids":ids, "due_date":"2027-02-14","priority":"high"}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, first) = app.req(Method::GET, &format!("{url}/{a}"), Some(&token), None).await;
+    assert_eq!(first["priority"], tasks[0]["priority"]);
+    let (status, changed) = app.req(Method::POST, &bulk, Some(&token),
+        Some(json!({"task_ids":ids, "due_date":"2027-02-19"}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(changed["affected"], 2);
+    assert!(changed["tasks"].as_array().unwrap().iter().all(|t| t["due_date"] == "2027-02-19"));
+    let (status, _) = app.req(Method::PATCH, &format!("{url}/{b}"), Some(&token),
+        Some(json!({"due_date":null, "expected_updated_at":tasks[1]["updated_at"]}))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = app.req(Method::POST, &bulk, Some(&token),
+        Some(json!({"task_ids":ids, "due_date":null, "expected_versions":{(b):tasks[1]["updated_at"]}}))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, first) = app.req(Method::GET, &format!("{url}/{a}"), Some(&token), None).await;
+    assert_eq!(first["due_date"], "2027-02-19");
+    let (_, cleared) = app.req(Method::POST, &bulk, Some(&token),
+        Some(json!({"task_ids":ids, "due_date":null}))).await;
+    assert_eq!(cleared["affected"], 2);
+    assert!(cleared["tasks"].as_array().unwrap().iter().all(|t| t["due_date"].is_null()));
 }

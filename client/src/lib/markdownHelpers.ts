@@ -66,42 +66,69 @@ export function slugifyHeading(text: string, seen: Map<string, number>): string 
       .replace(/[^\p{L}\p{N}\s-]/gu, "")
       .trim()
       .replace(/\s+/g, "-") || "section";
-  const count = seen.get(base) ?? 0;
-  seen.set(base, count + 1);
-  return count === 0 ? `h-${base}` : `h-${base}-${count + 1}`;
+  let number = (seen.get(base) ?? 0) + 1;
+  let id = number === 1 ? base : `${base}-${number}`;
+  while (seen.has(id)) id = `${base}-${++number}`;
+  seen.set(base, number);
+  seen.set(id, seen.get(id) ?? 1);
+  return `h-${id}`;
+}
+
+interface MarkdownFence {
+  start: number;
+  end: number | null;
+  marker: string;
+}
+
+/** 펜스 양 끝을 포함한 각 행의 소속 블록. 더 짧은 구분자는 코드 예제로 남겨 둔다. */
+export function markdownFences(lines: string[]): (MarkdownFence | undefined)[] {
+  let active: MarkdownFence | undefined;
+  return lines.map((line, i) => {
+    const match = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) return active;
+    const [, marker, tail] = match;
+    if (!active) {
+      if (marker[0] === "`" && tail.includes("`")) return undefined;
+      active = { start: i, end: null, marker };
+      return active;
+    }
+    const block = active;
+    if (marker.startsWith(block.marker) && !tail.trim()) {
+      block.end = i;
+      active = undefined;
+    }
+    return block;
+  });
 }
 
 /** 코드 펜스를 제외하고 H1~H3 헤딩 목록을 추출해 자동 목차(TOC) 데이터 생성 */
 export function extractHeadings(markdown: string): HeadingItem[] {
+  return [...headingsByLine(markdown).values()];
+}
+
+/** 문서에서 한 번만 번호를 부여한다. React 렌더 횟수와 독립적인 1부터 시작하는 원문 줄 번호다. */
+export function headingsByLine(markdown: string, seen = new Map<string, number>()) {
   const lines = markdown.split(/\r?\n/);
-  const seen = new Map<string, number>();
-  const out: HeadingItem[] = [];
-  let inFence = false;
-  let fenceChar = "";
-
-  for (const line of lines) {
-    const fence = /^(\s*)(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      const ch = fence[2][0];
-      if (!inFence) {
-        inFence = true;
-        fenceChar = ch;
-      } else if (ch === fenceChar) {
-        inFence = false;
-        fenceChar = "";
-      }
-      continue;
-    }
-    if (inFence) continue;
-
-    const hm = /^(#{1,3})\s+(.+)$/.exec(line);
+  const out = new Map<number, HeadingItem>();
+  const fences = markdownFences(lines);
+  for (const [index, line] of lines.entries()) {
+    if (fences[index]) continue;
+    const hm = /^ {0,3}(#{1,3})\s+(.+)$/.exec(line);
     if (!hm) continue;
     const level = hm[1].length as 1 | 2 | 3;
     const text = stripInlineMarkdown(hm[2]);
     if (!text) continue;
-    out.push({ level, text, id: slugifyHeading(text, seen) });
+    out.set(index + 1, { level, text, id: slugifyHeading(text, seen) });
   }
   return out;
+}
+
+export function headingFromHash(hash: string) {
+  try {
+    return decodeURIComponent(hash.replace(/^#/, ""));
+  } catch {
+    return "";
+  }
 }
 
 export type MarkdownFormatAction =

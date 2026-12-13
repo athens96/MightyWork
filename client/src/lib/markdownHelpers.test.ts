@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyMarkdownFormat, extractHeadings, parseCalloutHeader, parseToggleHeader } from "./markdownHelpers";
+import { applyMarkdownFormat, extractHeadings, headingFromHash, headingsByLine, parseCalloutHeader, parseToggleHeader } from "./markdownHelpers";
 
 describe("extractHeadings", () => {
   it("코드 펜스 내부의 # 주석은 무시하고 H1~H3 목차와 고유 ID를 생성한다", () => {
@@ -70,5 +70,29 @@ describe("parseToggleHeader", () => {
 
     expect(parseToggleHeader("[!TOGGLE]\n제목 없음")?.title).toBe("세부 내용 보기");
     expect(parseToggleHeader("[!NOTE] 일반 콜아웃")).toBeNull();
+  });
+});
+
+describe("문단 주소", () => {
+  it("임베드 전후 같은 제목을 구분하고 반복 렌더에도 원문 줄의 주소가 바뀌지 않는다", () => {
+    const seen = new Map<string, number>();
+    const a = headingsByLine("## 소개", seen);
+    const b = headingsByLine("본문\n## 소개", seen);
+    expect(a.get(1)?.id).toBe("h-소개");
+    expect(b.get(2)?.id).toBe("h-소개-2");
+    expect(b.get(2)?.id).toBe("h-소개-2");
+    expect(headingFromHash("#h-%EC%86%8C%EA%B0%9C")).toBe("h-소개");
+    expect(headingFromHash("#h-%E0%A4%")).toBe("");
+  });
+  it("중복 제목과 숫자 접미사가 있는 실제 제목은 서로 다른 주소를 받는다", () => {
+    const ids = extractHeadings("## 논의\n## 논의\n## 논의-2\n## 논의").map((h) => h.id);
+    expect(new Set(ids).size).toBe(4);
+    expect(ids.slice(0, 2)).toEqual(["h-논의", "h-논의-2"]);
+  });
+  it("들여쓰기한 제목과 긴 코드 펜스가 있어도 목차가 일치한다", () => {
+    expect(extractHeadings("  ## 안건\n~~~~\n~~~\n## 예제\n~~~~\n## 다음")).toEqual([
+      { level: 2, text: "안건", id: "h-안건" },
+      { level: 2, text: "다음", id: "h-다음" },
+    ]);
   });
 });

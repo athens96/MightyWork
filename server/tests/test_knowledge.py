@@ -39,6 +39,19 @@ def test_outgoing_backlinks_and_task_mentions(auth_client, pid):
     assert [r["title"] for r in refs] == ["개발 가이드"]
 
 
+def test_incoming_task_links_resolve_aliases_and_ignore_code(auth_client, pid):
+    doc = auth_client.post(
+        f"/api/projects/{pid}/wiki/pages",
+        json={"title": "검토", "aliases": ["QA 체크"], "content": "MW-1 MW-99"},
+    ).json()
+    for description in ("[[검토]] [[검토]]", "[[qa  체크#항목]]", "`[[검토]]`", "~~~md\n[[검토]]\n~~~"):
+        auth_client.post(f"/api/projects/{pid}/tasks", json={"title": "확인", "description": description})
+    data = auth_client.get(f"/api/projects/{pid}/wiki/pages/{doc['id']}/links").json()
+    assert [t["number"] for t in data["tasks"]] == [1]
+    assert [t["number"] for t in data["incoming_tasks"]] == [1, 2]
+    assert data["missing_tasks"] == [99]
+
+
 def test_rename_updates_links_in_pages_and_task_descriptions(auth_client, pid):
     target = page(auth_client, pid, "API 규칙")
     src = page(auth_client, pid, "개요", "[[API 규칙]] 과 [[api 규칙|규칙]]")

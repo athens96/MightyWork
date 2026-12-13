@@ -7,7 +7,7 @@
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from app.api.deps import CurrentUser, DbDep, ProjectDep, apply_patch, require
+from app.api.deps import CurrentUser, DbDep, ProjectDep, SettingsDep, apply_patch, require
 from app.db import Database
 from app.models.common import utcnow
 from app.models.knowledge import (
@@ -31,11 +31,35 @@ from app.models.member import Permission
 from app.models.project import Project
 from app.services.audit import record_audit
 from app.services.graph import ProjectGraph, full_project_graph
+from app.services.knowledge_brief import BriefRequest, KnowledgeBrief, build_brief
 from app.services.knowledge_extract import extract_project_knowledge
+from app.services.knowledge_inbox import KnowledgeInbox, build_inbox
 from app.services.knowledge_qa import answer_question
+from app.services.knowledge_summary import Summary, SummaryRequest, model_info, summarize
 from app.services.links import find_mentions, mention_snippets, norm_title, project_pages
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["knowledge-base"])
+
+
+@router.get("/knowledge/inbox")
+def knowledge_inbox(
+    project: ProjectDep, db: DbDep, offset: int = Query(0, ge=0), limit: int = Query(5, ge=1, le=20),
+) -> KnowledgeInbox:
+    return build_inbox(db, project, offset, limit)
+
+
+@router.post("/knowledge/brief")
+def knowledge_brief(project: ProjectDep, db: DbDep, settings: SettingsDep, body: BriefRequest) -> KnowledgeBrief:
+    try:
+        return build_brief(db, project, body, model=model_info(settings))
+    except LookupError as exc:
+        raise HTTPException(404, "기준 자료를 찾을 수 없습니다.") from exc
+
+
+@router.post("/knowledge/brief/summarize")
+def summarize_brief(project: ProjectDep, db: DbDep, settings: SettingsDep, body: SummaryRequest) -> Summary:
+    brief = knowledge_brief(project, db, settings, body.query)
+    return summarize(settings, brief, body)
 
 
 # ---------------------------------------------------------------- 전체 그래프

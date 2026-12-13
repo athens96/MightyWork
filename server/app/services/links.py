@@ -14,8 +14,8 @@ from app.models.wiki import WikiPage
 # [[제목]] 또는 [[제목|표시 텍스트]]
 WIKI_LINK = re.compile(r"\[\[([^\[\]|\n]+?)(?:\|([^\[\]\n]*))?\]\]")
 # 코드 블록·인라인 코드 안의 텍스트는 링크로 보지 않는다
-_CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
-_CODE_SPLIT = re.compile(r"(```.*?```|`[^`\n]*`)", re.S)
+_CODE = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`", re.S)
+_CODE_SPLIT = re.compile(r"(```.*?```|~~~.*?~~~|`[^`\n]*`)", re.S)
 
 
 def norm_title(title: str) -> str:
@@ -30,10 +30,11 @@ def link_targets(md: str) -> list[str]:
     """본문의 [[...]] 대상 제목들 (등장 순서, 중복 제거)."""
     seen, out = set(), []
     for m in WIKI_LINK.finditer(_strip_code(md)):
-        key = norm_title(m.group(1))
+        title = m.group(1).partition("#")[0].strip()
+        key = norm_title(title)
         if key and key not in seen:
             seen.add(key)
-            out.append(m.group(1).strip())
+            out.append(title)
     return out
 
 
@@ -91,10 +92,12 @@ def rename_links(md: str, old_title: str, new_title: str) -> str:
     old_key = norm_title(old_title)
 
     def repl(m: re.Match) -> str:
-        if norm_title(m.group(1)) != old_key:
+        title, marker, section = m.group(1).partition("#")
+        if norm_title(title) != old_key:
             return m.group(0)
         alias = m.group(2)
-        return f"[[{new_title}|{alias}]]" if alias is not None else f"[[{new_title}]]"
+        target = new_title + marker + section
+        return f"[[{target}|{alias}]]" if alias is not None else f"[[{target}]]"
 
     # 코드 블록·인라인 코드 안의 [[...]] 예시는 건드리지 않는다
     parts = _CODE_SPLIT.split(md)
@@ -125,7 +128,7 @@ def propagate_rename(db: Database, project: Project, page: WikiPage, old_title: 
 # ---------------------------------------------------------------- 링크 안 된 언급
 
 # 언급으로 보지 않을 영역: 코드, 기존 [[링크]], [텍스트](url) 링크
-_MASK = re.compile(r"```.*?```|`[^`\n]*`|\[\[[^\[\]\n]*\]\]|\[[^\[\]\n]*\]\([^)\n]*\)", re.S)
+_MASK = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`|\[\[[^\[\]\n]*\]\]|\[[^\[\]\n]*\]\([^)\n]*\)", re.S)
 
 
 def _masked(md: str) -> str:

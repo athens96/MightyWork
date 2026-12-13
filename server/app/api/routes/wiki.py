@@ -149,7 +149,8 @@ def update_page(project: ProjectDep, page_id: str, body: WikiPageUpdate, user: C
     if "owner_id" in body.model_fields_set:
         _ensure_owner_is_member(db, project, body.owner_id)
     updated = apply_patch(page, body, updated_by=user.id)
-    db.wiki_pages.update(updated)
+    if db.wiki_pages.update(updated, expected_updated_at=page.updated_at) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "저장 중 문서가 변경되었습니다. 최신 내용을 확인한 뒤 다시 저장하세요.")
     if (
         updated.title != page.title
         or updated.content != page.content

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "../types";
-import { buildInverseTaskPatch, describeTaskPatch, nextMondayYmd, offsetLocalYmd } from "./undoToast";
+import { buildInverseTaskPatch, bulkInverse, canUndoTask, describeTaskPatch, nextMondayYmd, offsetLocalYmd } from "./undoToast";
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -70,5 +70,24 @@ describe("date helpers", () => {
     expect(offsetLocalYmd(0, fri)).toBe("2026-12-11");
     expect(offsetLocalYmd(1, fri)).toBe("2026-12-12");
     expect(nextMondayYmd(fri)).toBe("2026-12-14");
+  });
+});
+
+describe("일괄 편집 실행 취소", () => {
+  it("마감일만 변경했다면 다른 사람이 바꾼 단계와 담당자는 유지한다", () => {
+    const before = makeTask();
+    const after = makeTask({ due_date: null });
+    const inverse = bulkInverse(before, after, { due_date: null });
+    expect(inverse).toEqual({ due_date: before.due_date });
+    expect(canUndoTask(after, { ...after, stage: "qa", assignee_id: "b" }, inverse!)).toBe(true);
+    expect(canUndoTask(after, { ...after, due_date: "2027-02-04" }, inverse!)).toBe(false);
+  });
+  it("전송한 필드만 복원하고 실제로 달라진 값이 없다면 취소를 만들지 않는다", () => {
+    const before = makeTask();
+    const after = makeTask({ priority: "high", tags: ["ux", "board", "기획"], version: "v2" });
+    expect(bulkInverse(before, after, { add_tags: ["기획"] })).toEqual({ tags: before.tags });
+    expect(bulkInverse(before, after, { priority: "high" })).toEqual({ priority: "medium" });
+    expect(bulkInverse(before, after, { assignee_id: "u1" })).toBeNull();
+    expect(canUndoTask(after, undefined, { priority: "medium" })).toBe(false);
   });
 });

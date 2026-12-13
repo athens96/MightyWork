@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     oauth_dcr_max_clients: int = 500
     oauth_dcr_rate_limit_per_min: int = 30
 
+    # 지식 브리핑의 선택적 요약. 서버 설정으로만 모델과 전송 대상을 고정한다.
+    knowledge_ai_base_url: str = ""
+    knowledge_ai_model: str = ""
+    knowledge_ai_api_key: str = ""
+
     # 한글(HWPX/HWP) 변환 엔진 kordoc — server/tools/kordoc 에서 `npm ci` 로 설치 (Node.js 20+)
     kordoc_node: str = "node"
     kordoc_cli: Path = Path(__file__).resolve().parents[2] / "tools/kordoc/node_modules/kordoc/dist/cli.js"

@@ -250,7 +250,7 @@ export const tasksApi = {
   },
   get: (projectId: string, id: string) => http.get<Task>(`/projects/${projectId}/tasks/${id}`),
   create: (projectId: string, body: TaskCreate) => http.post<Task>(`/projects/${projectId}/tasks`, body),
-  update: (projectId: string, id: string, body: TaskUpdate) =>
+  update: (projectId: string, id: string, body: TaskUpdate & { expected_updated_at?: string }) =>
     http.patch<Task>(`/projects/${projectId}/tasks/${id}`, body),
   remove: (projectId: string, id: string) => http.delete(`/projects/${projectId}/tasks/${id}`),
   duplicate: (projectId: string, id: string) => http.post<Task>(`/projects/${projectId}/tasks/${id}/duplicate`),

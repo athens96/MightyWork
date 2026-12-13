@@ -63,7 +63,7 @@ export interface SavedView {
   id: string;
   project_id: string;
   name: string;
-  layout: "board" | "list" | "timeline";
+  layout: "board" | "list" | "timeline" | "calendar";
   filters: Record<string, string>;
   created_by: string;
   created_at: string;
@@ -214,6 +214,8 @@ export interface TaskTemplateCreate {
 
 export interface TaskBulkRequest {
   task_ids: string[];
+  due_date?: string | null;
+  expected_versions?: Record<string, string>;
   stage?: PipelineStage;
   priority?: Priority;
   assignee_id?: string | null;
@@ -408,6 +410,7 @@ export interface PageLinks {
   outgoing: { title: string; page_id: string | null }[]; // 이 문서가 링크한 문서 (없는 페이지는 null)
   backlinks: BacklinkSummary[]; // 이 문서를 링크한 문서 (문맥 스니펫 포함)
   tasks: TaskRef[]; // 이 문서가 언급한 일감
+  incoming_tasks?: TaskRef[]; // 일감 설명에서 이 문서를 참조
   missing_tasks: number[];
 }
 

@@ -1,4 +1,4 @@
-import { slugifyHeading, stripInlineMarkdown } from "./markdownHelpers";
+import { markdownFences, slugifyHeading, stripInlineMarkdown } from "./markdownHelpers";
 
 export type MarkdownSegment =
   | { kind: "markdown"; content: string }
@@ -20,22 +20,14 @@ export function extractMarkdownSection(markdown: string, headingQuery: string): 
   if (!targetNorm) return null;
 
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  let fenceChar: string | null = null;
+  const fences = markdownFences(lines);
   let startIdx = -1;
   let startLevel = 0;
   let endIdx = lines.length;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const fence = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      const ch = fence[1][0];
-      if (!fenceChar) fenceChar = ch;
-      else if (fenceChar === ch) fenceChar = null;
-      continue;
-    }
-    if (fenceChar) continue;
-
+    if (fences[i]) continue;
     const hm = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
     if (!hm) continue;
     const level = hm[1].length;
@@ -70,7 +62,7 @@ export function splitWikiEmbedBlocks(markdown: string): MarkdownSegment[] {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const out: MarkdownSegment[] = [];
   let buf: string[] = [];
-  let fenceChar: string | null = null;
+  const fences = markdownFences(lines);
 
   const flush = () => {
     if (buf.length > 0) {
@@ -79,16 +71,8 @@ export function splitWikiEmbedBlocks(markdown: string): MarkdownSegment[] {
     }
   };
 
-  for (const line of lines) {
-    const fence = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      const ch = fence[1][0];
-      if (!fenceChar) fenceChar = ch;
-      else if (fenceChar === ch) fenceChar = null;
-      buf.push(line);
-      continue;
-    }
-    if (!fenceChar) {
+  for (const [index, line] of lines.entries()) {
+    if (!fences[index]) {
       const m = EMBED_LINE_RE.exec(line);
       if (m) {
         flush();

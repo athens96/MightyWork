@@ -20,6 +20,9 @@ pub struct Settings {
     pub oauth_allow_private_cimd: bool,
     pub oauth_dcr_max_clients: usize,
     pub oauth_dcr_rate_limit_per_min: usize,
+    pub knowledge_ai_base_url: String,
+    pub knowledge_ai_model: String,
+    pub knowledge_ai_api_key: String,
     pub kordoc_node: String,
     pub kordoc_cli: PathBuf,
     pub kordoc_timeout_sec: u64,
@@ -52,6 +55,9 @@ impl Default for Settings {
             oauth_allow_private_cimd: false,
             oauth_dcr_max_clients: 500,
             oauth_dcr_rate_limit_per_min: 30,
+            knowledge_ai_base_url: String::new(),
+            knowledge_ai_model: String::new(),
+            knowledge_ai_api_key: String::new(),
             kordoc_node: "node".into(),
             kordoc_cli: PathBuf::from("tools/kordoc/node_modules/kordoc/dist/cli.js"),
             kordoc_timeout_sec: 120,
@@ -154,6 +160,9 @@ impl Settings {
                 s.oauth_dcr_rate_limit_per_min = n;
             }
         }
+        s.knowledge_ai_base_url = env::var("KNOWLEDGE_AI_BASE_URL").unwrap_or_default();
+        s.knowledge_ai_model = env::var("KNOWLEDGE_AI_MODEL").unwrap_or_default();
+        s.knowledge_ai_api_key = env::var("KNOWLEDGE_AI_API_KEY").unwrap_or_default();
         if let Ok(v) = env::var("KORDOC_NODE") {
             s.kordoc_node = v;
         }

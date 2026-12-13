@@ -1,4 +1,4 @@
-import type { PipelineStageInfo, Task, TaskUpdate } from "../types";
+import type { PipelineStageInfo, Task, TaskBulkRequest, TaskUpdate } from "../types";
 import { PRIORITY_LABEL } from "../features/tasks/tones";
 
 export interface UndoEntry {
@@ -25,6 +25,10 @@ export function buildInverseTaskPatch(prev: Task, body: TaskUpdate): TaskUpdate 
   }
   if (body.assignee_id !== undefined && body.assignee_id !== prev.assignee_id) {
     inverse.assignee_id = prev.assignee_id;
+    changed = true;
+  }
+  if (body.parent_id !== undefined && body.parent_id !== prev.parent_id) {
+    inverse.parent_id = prev.parent_id;
     changed = true;
   }
   if (body.version !== undefined && body.version !== prev.version) {
@@ -59,6 +63,22 @@ export function buildInverseTaskPatch(prev: Task, body: TaskUpdate): TaskUpdate 
   return changed ? inverse : null;
 }
 
+/** 서버가 응답한 실제 값과 요청한 필드의 교집합만 되돌린다. */
+export function bulkInverse(before: Task, after: Task, patch: Omit<TaskBulkRequest, "task_ids">) {
+  const changed: TaskUpdate = {};
+  for (const key of ["stage", "priority", "assignee_id", "cycle_id", "milestone_id", "version", "due_date"] as const) {
+    if (patch[key] !== undefined) Object.assign(changed, { [key]: after[key] });
+  }
+  if (patch.add_tags || patch.remove_tags) changed.tags = after.tags;
+  return buildInverseTaskPatch(before, changed);
+}
+
+export function canUndoTask(after: Task, current: Task | undefined, inverse: TaskUpdate) {
+  if (!current || after.project_id !== current.project_id || after.id !== current.id) return false;
+  return (Object.keys(inverse) as (keyof TaskUpdate)[]).every((key) =>
+    JSON.stringify(after[key]) === JSON.stringify(current[key]));
+}
+
 /** 사용자에게 보여줄 간결한 한국어 실행 취소 토스트 문구를 생성한다. */
 export function describeTaskPatch(
   taskKey: string,
@@ -76,6 +96,9 @@ export function describeTaskPatch(
     return body.assignee_id
       ? `${taskKey} 담당자를 '${opts.assigneeName || "지정됨"}'(으)로 변경했습니다`
       : `${taskKey} 담당자 지정을 해제했습니다`;
+  }
+  if (body.parent_id !== undefined) {
+    return body.parent_id ? `${taskKey}의 상위 일감을 변경했습니다` : `${taskKey}을 최상위로 옮겼습니다`;
   }
   if (body.version !== undefined) {
     return body.version ? `${taskKey} 버전을 '${body.version}'(으)로 지정했습니다` : `${taskKey} 버전을 해제했습니다`;

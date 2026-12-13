@@ -8,7 +8,8 @@ interface ExportContext {
 }
 
 function csvCell(val: string | number | null | undefined): string {
-  const s = val == null ? "" : String(val);
+  const raw = val == null ? "" : String(val);
+  const s = typeof val === "string" && /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
   if (/[",\r\n]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }
@@ -16,7 +17,10 @@ function csvCell(val: string | number | null | undefined): string {
 }
 
 function mdCell(val: string | number | null | undefined): string {
-  return (val == null ? "" : String(val)).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+  return (val == null ? "" : String(val))
+    .replace(/[\\&<>\[\]`*_~!]/g, (char) => `&#${char.charCodeAt(0)};`)
+    .replace(/\|/g, "\\|")
+    .replace(/\r\n?|\n/g, " ");
 }
 
 /** Excel 호환 UTF-8 BOM 포함 CSV 문자열 생성 */

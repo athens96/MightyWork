@@ -3,10 +3,12 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { attachmentsApi, membersApi, tasksApi, wikiApi } from "../../api";
 import { ApiError, saveBlob } from "../../api/http";
 import { useAuth } from "../../auth/AuthContext";
-import type { Attachment, CustomWikiTemplate, CustomWikiTemplateCreate, LocalGraph, PageLinks, Task, UnlinkedMention, User, WikiComment, WikiPage as WikiPageType, WikiPageSummary, WikiShareConfig } from "../../types";
+import type { Attachment, CustomWikiTemplate, CustomWikiTemplateCreate, LocalGraph, PageLinks, UnlinkedMention, User, WikiComment, WikiPage as WikiPageType, WikiPageSummary, WikiShareConfig } from "../../types";
 import { LocalGraphView } from "./LocalGraphView";
 import { ExportMenu } from "./ExportMenu";
 import { PropertiesBar, PropertiesEditor } from "./pageProps";
+import { sameWikiDraft, toDraft, type WikiDraft as Draft } from "../../lib/wikiMerge";
+import { WikiMergeDialog } from "./WikiMergeDialog";
 import { WikiComments } from "./WikiComments";
 import { WikiHistoryDrawer } from "./WikiHistoryDrawer";
 import { WikiIndex } from "./WikiIndex";
@@ -26,8 +28,10 @@ function loadWikiEditorMode(): WikiEditorMode {
 }
 import { useCurrentProject } from "../projects/ProjectLayout";
 import { EditorSuggestBar, useEditorSuggest } from "../../components/EditorSuggest";
-import { ChevronIcon, EditIcon, HistoryIcon, PaperclipIcon, PlusIcon, StarIcon, TrashIcon } from "../../components/icons";
+import { ChevronIcon, EditIcon, HistoryIcon, PaperclipIcon, PlusIcon, SparklesIcon, StarIcon, TrashIcon } from "../../components/icons";
+import { briefPath } from "../../lib/knowledgeBrief";
 import { Markdown, TableOfContents } from "../../components/Markdown";
+import { TaskBlockRenderer } from "../../components/TaskBlockRenderer";
 import { MarkdownToolbar } from "../../components/MarkdownToolbar";
 import { RefreshButton } from "../../components/RefreshButton";
 import { extractHeadings } from "../../lib/markdownHelpers";
@@ -45,7 +49,9 @@ import { invalidateWikiPreview } from "../../lib/wikiPreviewCache";
 import { decidePageSyncAction, planWikiRefresh } from "../../lib/wikiRefresh";
 import { collectDescendantIds, WIKI_TEMPLATES, type WikiTemplate } from "../../lib/wikiTemplates";
 import { injectTaskKeyIntoChecklist, injectTaskKeyIntoSelection } from "../../lib/wikiToTask";
-import { STAGE_TONE } from "../tasks/tones";
+import { insertTaskBlock } from "../../lib/wikiTaskBlock";
+import { LinkedTasks, TaskBlockPicker, WikiTaskBlock } from "./WikiTaskLists";
+import { useWikiTasks } from "./useWikiTasks";
 import { WikiTree } from "./WikiTree";
 
 export function WikiPage() {
@@ -60,14 +66,24 @@ export function WikiPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [pages, setPages] = useState<WikiPageSummary[]>([]);
-  const [projectTasks, setProjectTasks] = useState<Task[]>([]);
   const [page, setPage] = useState<WikiPageType | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Draft>(toDraft(null));
   const [pendingDraft, setPendingDraft] = useState<SavedDraft<Draft> | null>(null);
+  const [mergeMine, setMergeMine] = useState<Draft | null>(null);
+  const [restoredBase, setRestoredBase] = useState<SavedDraft<Draft> | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [draftFailed, setDraftFailed] = useState(false);
+  const refreshRequest = useRef(0);
   const [conflict, setConflict] = useState<WikiPageType | null>(null);
   const [comments, setComments] = useState<WikiComment[]>([]);
   const [members, setMembers] = useState<User[]>([]);
+  const taskData = useWikiTasks(project, me?.id, members);
+  const { tasks: projectTasks, reloadTasks, reloadTaskMetadata } = taskData;
+  const renderTaskBlock = useCallback(
+    (raw: string) => <WikiTaskBlock raw={raw} data={taskData} preview={editing} />,
+    [taskData, editing],
+  );
   const [aliasDraft, setAliasDraft] = useState("");
   const [mentions, setMentions] = useState<UnlinkedMention[]>([]);
   const [graph, setGraph] = useState<LocalGraph | null>(null);
@@ -120,7 +136,8 @@ export function WikiPage() {
   const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [selectionPop, setSelectionPop] = useState<{ text: string; top: number; left: number } | null>(null);
-  const [createdNotice, setCreatedNotice] = useState<{ id: string; key: string; title: string } | null>(null);
+  const [createdNotice, setCreatedNotice] = useState<{ id: string; key: string; linked: boolean } | null>(null);
+  const creatingTask = useRef(false);
   const mdWrapRef = useRef<HTMLDivElement>(null);
   const editingRef = useRef(editing);
   editingRef.current = editing;
@@ -174,9 +191,10 @@ export function WikiPage() {
   useEffect(() => {
     reloadTree();
     membersApi.list(project.id).then((m) => setMembers(m.flatMap((x) => (x.user ? [x.user] : []))), () => {});
-    tasksApi.list(project.id).then(setProjectTasks, () => {});
+    void reloadTasks();
+    void reloadTaskMetadata();
     wikiApi.listTemplates(project.id).then(setCustomTemplates, () => {});
-  }, [reloadTree, project.id]);
+  }, [reloadTree, project.id, reloadTasks, reloadTaskMetadata]);
 
   // 새 페이지 생성 직후에는 navigate state 로 편집 모드 진입
   const openInEditMode = (location.state as { edit?: boolean } | null)?.edit === true;
@@ -184,6 +202,10 @@ export function WikiPage() {
   useEffect(() => {
     setEditing(false);
     setConflict(null);
+    setMergeMine(null);
+    setRestoredBase(null);
+    setDraftFailed(false);
+    setSaving(false);
     setNavOpen(false);
     setSelectionPop(null);
     setInlineComposer(null);
@@ -193,7 +215,8 @@ export function WikiPage() {
     setShareCopied(false);
     setFocusedCommentId(null);
     setCreatedNotice(null);
-    if (!pageId) return setPage(null);
+    setPage(null);
+    if (!pageId) return;
     let cancelled = false;
     wikiApi.get(project.id, pageId).then(
       (p) => {
@@ -211,6 +234,20 @@ export function WikiPage() {
     };
     // 페이지 전환(pageId 변경) 시에만 실행
   }, [pageId]);
+
+  const insertLiveTasks = (markdown: string): boolean => {
+    if (editorMode === "wysiwyg") return crepeRef.current?.insertMarkdown(markdown) ?? false;
+    const editor = editorRef.current;
+    if (!editor) return false;
+    const next = insertTaskBlock(draft.content, editor.selectionEnd, markdown);
+    setDraft((d) => ({ ...d, content: next.content }));
+    setEditorCursor(next.cursor);
+    requestAnimationFrame(() => {
+      editor.focus();
+      editor.setSelectionRange(next.cursor, next.cursor);
+    });
+    return true;
+  };
 
   const createPage = async (parentId: string | null, title = "제목 없음") => {
     const created = await wikiApi.create(project.id, { title, parent_id: parentId });
@@ -275,17 +312,6 @@ export function WikiPage() {
     if (other) setSplitPageId(other.id);
   };
 
-  // MW-49: [[문서#헤딩]] 섹션 앵커 이동 시 해당 헤딩으로 스크롤
-  useEffect(() => {
-    if (editing || !page || !location.hash) return;
-    const targetId = decodeURIComponent(location.hash.slice(1));
-    if (!targetId) return;
-    const timer = window.setTimeout(() => {
-      document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 60);
-    return () => window.clearTimeout(timer);
-  }, [editing, page?.id, location.hash]);
-
   const toggleShareMenu = async () => {
     if (!page) return;
     if (shareMenuOpen) {
@@ -332,7 +358,10 @@ export function WikiPage() {
     setVerifyMenuOpen(false);
     try {
       const updated = await wikiApi.verify(project.id, page.id, opts);
-      setPage(updated);
+      if (pageIdRef.current === updated.id) {
+        if (editingRef.current) setConflict(updated);
+        else setPage(updated);
+      }
       invalidateWikiPreview(project.id, updated.id);
       reloadTree();
     } finally {
@@ -373,7 +402,10 @@ export function WikiPage() {
     try {
       const updated = await wikiApi.update(project.id, targetId, { parent_id: newParentId });
       await reloadTree();
-      if (page?.id === targetId) setPage(updated);
+      if (pageIdRef.current === targetId) {
+        if (editingRef.current) setConflict(updated);
+        else setPage(updated);
+      }
     } catch (e) {
       alert(e instanceof ApiError ? String(e.detail) : "페이지 이동에 실패했습니다.");
     }
@@ -392,19 +424,38 @@ export function WikiPage() {
     onMissing: canCreate ? onMissing : undefined,
   });
 
-  const reloadLinks = useCallback(
-    (id: string) =>
-      Promise.all([
-        wikiApi.links(project.id, id).then(setLinks, () => setLinks(null)),
-        wikiApi.unlinkedMentions(project.id, id).then(setMentions, () => setMentions([])),
-        wikiApi.graph(project.id, id, graphDepth).then(setGraph, () => setGraph(null)),
-        attachmentsApi.list(project.id, { wiki_page_id: id }).then(setAttachments, () => setAttachments([])),
-        wikiApi.listComments(project.id, id).then(setComments, () => setComments([])),
-      ]),
+  const relationRequest = useRef(0);
+  const reloadRelations = useCallback(
+    async (id: string) => {
+      const request = ++relationRequest.current;
+      const [nextLinks, nextMentions, nextGraph] = await Promise.allSettled([
+        wikiApi.links(project.id, id),
+        wikiApi.unlinkedMentions(project.id, id),
+        wikiApi.graph(project.id, id, graphDepth),
+      ]);
+      if (request !== relationRequest.current || pageIdRef.current !== id) return;
+      if (nextLinks.status === "fulfilled") setLinks(nextLinks.value);
+      if (nextMentions.status === "fulfilled") setMentions(nextMentions.value);
+      if (nextGraph.status === "fulfilled") setGraph(nextGraph.value);
+    },
     [project.id, graphDepth],
+  );
+  const reloadLinks = useCallback(
+    async (id: string) => {
+      const [, nextFiles, nextComments] = await Promise.allSettled([
+        reloadRelations(id),
+        attachmentsApi.list(project.id, { wiki_page_id: id }),
+        wikiApi.listComments(project.id, id),
+      ]);
+      if (pageIdRef.current !== id) return;
+      if (nextFiles.status === "fulfilled") setAttachments(nextFiles.value);
+      if (nextComments.status === "fulfilled") setComments(nextComments.value);
+    },
+    [project.id, reloadRelations],
   );
   useEffect(() => {
     setLinks(null);
+    setAttachments([]);
     setMentions([]);
     setGraph(null);
     setComments([]);
@@ -414,9 +465,10 @@ export function WikiPage() {
   // 활성 페이지 단건 재조회 (편집 중이면 초안을 덮어쓰지 않고 충돌 배너만 띄움)
   const reloadActivePage = useCallback(
     async (id: string) => {
+      const request = ++refreshRequest.current;
       try {
         const latest = await wikiApi.get(project.id, id);
-        if (pageIdRef.current !== id) return;
+        if (request !== refreshRequest.current || pageIdRef.current !== id) return;
         const action = decidePageSyncAction(editingRef.current, pageRef.current?.updated_at, latest.updated_at);
         if (action === "replace") {
           setPage(latest);
@@ -424,7 +476,7 @@ export function WikiPage() {
           setConflict(latest);
         }
       } catch (e) {
-        if (pageIdRef.current !== id) return;
+        if (request !== refreshRequest.current || pageIdRef.current !== id) return;
         if (e instanceof ApiError && e.status === 404 && !editingRef.current) {
           setPage(null);
           navigate(basePath, { replace: true });
@@ -438,19 +490,20 @@ export function WikiPage() {
     const tasks: Promise<unknown>[] = [reloadTree()];
     const activeId = pageIdRef.current;
     if (activeId) {
+      tasks.push(reloadTasks(), reloadTaskMetadata());
       tasks.push(reloadActivePage(activeId));
       tasks.push(reloadLinks(activeId));
     }
     await Promise.all(tasks);
-  }, [reloadTree, reloadActivePage, reloadLinks]);
+  }, [reloadTree, reloadActivePage, reloadLinks, reloadTasks, reloadTaskMetadata]);
 
   const { refreshing, lastUpdated, refresh, markUpdated } = useAutoRefresh(reloadAll, {
     intervalMs: 30_000,
     shortcutKey: true,
   });
 
-  const sseHandlersRef = useRef({ reloadTree, reloadActivePage, reloadLinks, reloadAll, markUpdated });
-  sseHandlersRef.current = { reloadTree, reloadActivePage, reloadLinks, reloadAll, markUpdated };
+  const sseHandlersRef = useRef({ reloadTree, reloadActivePage, reloadLinks, reloadRelations, reloadAll, markUpdated });
+  sseHandlersRef.current = { reloadTree, reloadActivePage, reloadLinks, reloadRelations, reloadAll, markUpdated };
 
   // MW-39 & MW-40: Layout 의 단일 프로젝트 SSE 스트림을 공유 구독 + 재연결 시 전체 동기화
   const sseTimersRef = useRef<{
@@ -515,17 +568,20 @@ export function WikiPage() {
         return;
       }
 
-      if (plan.links && activeId) {
+      if (plan.pipeline) void reloadTaskMetadata();
+      if (plan.tasks) {
         if (t.link) window.clearTimeout(t.link);
         t.link = window.setTimeout(() => {
           t.link = undefined;
           const curId = pageIdRef.current;
           const latestH = sseHandlersRef.current;
-          if (curId) void latestH.reloadLinks(curId).then(latestH.markUpdated, () => {});
+          const jobs = [reloadTasks()];
+          if (curId) jobs.push(latestH.reloadRelations(curId));
+          void Promise.all(jobs).then(latestH.markUpdated, () => {});
         }, 250);
       }
     },
-    [project.id],
+    [project.id, reloadTasks, reloadTaskMetadata],
   );
 
   const handleWikiProjectReconnect = useCallback(() => {
@@ -561,44 +617,54 @@ export function WikiPage() {
   };
 
   const draftKey = page ? `wiki:${project.id}:${page.id}` : null;
-  const isDraftDirty = Boolean(
-    editing &&
-      page &&
-      (draft.title !== page.title ||
-        draft.content !== page.content ||
-        draft.parent_id !== page.parent_id ||
-        draft.page_type !== page.page_type ||
-        draft.status !== page.status ||
-        draft.owner_id !== page.owner_id ||
-        JSON.stringify(draft.aliases) !== JSON.stringify(page.aliases) ||
-        JSON.stringify(draft.tags) !== JSON.stringify(page.tags)),
-  );
+  const isDraftDirty = Boolean(editing && page && !sameWikiDraft(draft, page));
   useBeforeUnloadWarning(isDraftDirty);
 
-  // 편집 중 자동 임시저장 (500ms 디바운스)
+  // 이탈 직전 500ms 이내에 바꾼 내용도 기록한다.
+  const flushDraft = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!editing || !page || !draftKey) return;
     if (!isDraftDirty) {
       clearDraft(draftKey);
+      flushDraft.current = null;
+      setDraftFailed(false);
       return;
     }
-    const id = window.setTimeout(() => saveDraft(draftKey, draft, page.updated_at), 500);
+    const persist = () => saveDraft(draftKey, draft,
+      restoredBase ? restoredBase.baseUpdatedAt : page.updated_at,
+      restoredBase ? restoredBase.base : toDraft(page));
+    flushDraft.current = persist;
+    const id = window.setTimeout(() => {
+      setDraftFailed(!persist());
+      flushDraft.current = null;
+    }, 500);
     return () => window.clearTimeout(id);
-  }, [editing, page, draftKey, draft, isDraftDirty]);
+  }, [editing, page, draftKey, draft, isDraftDirty, restoredBase]);
+  useEffect(() => {
+    const flush = () => {
+      flushDraft.current?.();
+      flushDraft.current = null;
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [draftKey]);
 
   // 페이지 로드 시 저장되지 않은 로컬 초안 확인
   useEffect(() => {
-    if (!page || !draftKey || !canEdit) {
+    if (!page || !draftKey || !canEdit || editing) {
       setPendingDraft(null);
       return;
     }
     const saved = loadDraft<Draft>(draftKey);
-    if (saved && (saved.data.title !== page.title || saved.data.content !== page.content)) {
+    if (saved?.data && !sameWikiDraft({ ...toDraft(page), ...saved.data }, page)) {
       setPendingDraft(saved);
     } else {
       setPendingDraft(null);
     }
-  }, [page?.id, page?.updated_at, draftKey, canEdit]);
+  }, [page?.id, page?.updated_at, draftKey, canEdit, editing]);
 
   useEffect(() => {
     document.body.classList.toggle("mw-focus-mode", focusMode);
@@ -618,83 +684,133 @@ export function WikiPage() {
   const startEdit = () => {
     if (!page) return;
     setDraft(toDraft(page));
+    setRestoredBase(null);
     setConflict(null);
     setEditing(true);
   };
 
   const restorePendingDraft = () => {
     if (!page || !pendingDraft) return;
+    const changed = pendingDraft.baseUpdatedAt !== page.updated_at;
     setDraft({ ...toDraft(page), ...pendingDraft.data });
     setPendingDraft(null);
-    setConflict(null);
+    setRestoredBase(changed ? pendingDraft : null);
+    setConflict(changed ? page : null);
     setEditing(true);
   };
 
   const discardPendingDraft = () => {
+    flushDraft.current = null;
     if (draftKey) clearDraft(draftKey);
     setPendingDraft(null);
   };
 
   const cancelEdit = () => {
     if (isDraftDirty && !confirm("저장하지 않은 변경사항을 버릴까요?")) return;
-    if (draftKey) clearDraft(draftKey);
-    setPendingDraft(null);
+    discardPendingDraft();
+    if (conflict) setPage(conflict);
     setConflict(null);
+    setMergeMine(null);
+    setRestoredBase(null);
     setEditing(false);
   };
 
-  const save = async (force = false) => {
-    if (!page) return;
+  const currentDraft = () => {
+    const content = editorMode === "wysiwyg" ? crepeRef.current?.getMarkdown() ?? draft.content : draft.content;
+    return content === draft.content ? draft : { ...draft, content };
+  };
+
+  const applyMerge = (merged: Draft) => {
+    if (!conflict) return;
+    refreshRequest.current++;
+    setPage(conflict);
+    setDraft(merged);
+    setEditorSyncSeq((n) => n + 1);
     setConflict(null);
-    const latestContent = editorMode === "wysiwyg" ? (crepeRef.current?.getMarkdown() ?? draft.content) : draft.content;
-    const currentDraft = latestContent === draft.content ? draft : { ...draft, content: latestContent };
+    setMergeMine(null);
+    setRestoredBase(null);
+  };
+
+  const save = async () => {
+    if (!page || saving) return;
+    const mine = currentDraft();
+    if (conflict) {
+      setMergeMine(mine);
+      return;
+    }
+    setSaving(true);
     try {
-      const payload = force ? currentDraft : { ...currentDraft, expected_updated_at: page.updated_at };
-      const updated = await wikiApi.update(project.id, page.id, payload);
+      const updated = await wikiApi.update(project.id, page.id, { ...mine, expected_updated_at: page.updated_at });
       invalidateWikiPreview(project.id, updated.id);
-      if (draftKey) clearDraft(draftKey);
-      setPendingDraft(null);
+      void reloadTree();
+      if (pageIdRef.current !== page.id) return;
+      refreshRequest.current++;
+      discardPendingDraft();
+      setConflict(null);
       setPage(updated);
       setEditing(false);
-      reloadTree();
-      reloadLinks(updated.id);
+      void reloadLinks(updated.id);
     } catch (e) {
+      if (pageIdRef.current !== page.id) return;
       if (e instanceof ApiError && e.status === 409) {
         const latest = await wikiApi.get(project.id, page.id).catch(() => null);
-        setConflict(latest ?? page);
-        return;
+        if (pageIdRef.current !== page.id) return;
+        if (latest) {
+          setConflict(latest);
+          setMergeMine(mine);
+          return;
+        }
       }
       alert(e instanceof ApiError ? String(e.detail) : "저장에 실패했습니다.");
+    } finally {
+      if (pageIdRef.current === page.id) setSaving(false);
     }
   };
 
   // MW-8: 위키 체크리스트 항목 또는 드래그 선택한 텍스트로 원클릭 일감 생성 + MW-n 키 자동 삽입
   const createTaskFromWiki = useCallback(
     async (rawText: string, mode: "checklist" | "selection") => {
-      if (!page || !canCreate || !canEdit) return;
+      if (!page || !canCreate || !canEdit || creatingTask.current) return;
       const clean = rawText.replace(/\s+/g, " ").trim();
       if (!clean) return;
-      const title = clean.slice(0, 180);
-      const created = await tasksApi.create(project.id, {
-        title,
-        description: `출처 위키: [[${page.title}]]\n\n> ${clean}`,
-      });
-      const key = `${project.key}-${created.number}`;
-      const nextContent =
-        mode === "checklist"
-          ? injectTaskKeyIntoChecklist(page.content, rawText, key)
-          : injectTaskKeyIntoSelection(page.content, rawText, key);
-      if (nextContent !== page.content) {
-        const updated = await wikiApi.update(project.id, page.id, { content: nextContent });
-        setPage(updated);
-      }
+      creatingTask.current = true;
       setSelectionPop(null);
       window.getSelection()?.removeAllRanges();
-      setCreatedNotice({ id: created.id, key, title: created.title });
-      reloadLinks(page.id);
+      try {
+        const created = await tasksApi.create(project.id, {
+          title: clean.slice(0, 180),
+          description: `출처 위키: [[${page.title}]]\n\n> ${clean}`,
+        });
+        const key = `${project.key}-${created.number}`;
+        const inject = mode === "checklist" ? injectTaskKeyIntoChecklist : injectTaskKeyIntoSelection;
+        const content = inject(page.content, rawText, key);
+        let linked = false;
+        try {
+          const updated = await wikiApi.update(project.id, page.id, { content, expected_updated_at: page.updated_at });
+          linked = true;
+          invalidateWikiPreview(project.id, updated.id);
+          if (pageIdRef.current === page.id) {
+            if (editingRef.current) setConflict(updated);
+            else setPage(updated);
+          }
+        } catch {
+          // 이미 생성한 일감은 출처 링크로 찾을 수 있다. 재생성하거나 문서를 강제로 덮어쓰지 않는다.
+          if (pageIdRef.current === page.id) void reloadActivePage(page.id);
+        }
+        if (pageIdRef.current !== page.id) return;
+        setCreatedNotice({ id: created.id, key, linked });
+        void reloadTasks();
+        void reloadRelations(page.id);
+      } catch (e) {
+        if (pageIdRef.current === page.id) alert(e instanceof ApiError ? String(e.detail) : "일감을 만들지 못했습니다.");
+      } finally {
+        creatingTask.current = false;
+      }
     },
-    [page, project.id, project.key, canCreate, canEdit, reloadLinks],
+    [page, project.id, project.key, canCreate, canEdit, reloadActivePage, reloadTasks, reloadRelations],
   );
+
+  const convertChecklist = useCallback((text: string) => void createTaskFromWiki(text, "checklist"), [createTaskFromWiki]);
 
   const handleWikiMouseUp = () => {
     if (!canCreate || !mdWrapRef.current) {
@@ -712,7 +828,8 @@ export function WikiPage() {
       return;
     }
     const range = sel.getRangeAt(0);
-    if (!mdWrapRef.current.contains(range.commonAncestorContainer)) {
+    if (!mdWrapRef.current.contains(range.commonAncestorContainer) ||
+        Array.from(mdWrapRef.current.querySelectorAll(".wiki-tasks, .wiki-embed-card, pre, code")).some((node) => range.intersectsNode(node))) {
       setSelectionPop(null);
       return;
     }
@@ -737,6 +854,7 @@ export function WikiPage() {
   };
 
   return (
+    <TaskBlockRenderer.Provider value={renderTaskBlock}>
     <div className={`wiki ${focusMode ? "is-focus" : ""}`}>
       <aside className={`pane wiki-nav ${pageId && !navOpen ? "is-collapsed-mobile" : ""}`}>
         <div className="pane-header">
@@ -1104,6 +1222,11 @@ export function WikiPage() {
               <h1 className="wiki-doc-title">{page.title}</h1>
               <p className="wiki-doc-meta">
                 {timeAgo(page.updated_at)} 수정
+                {page.status !== "deprecated" && (
+                  <Link className="btn btn-sm btn-ghost" to={briefPath(project.id, "wiki", page.id)}>
+                    <SparklesIcon size={12} /> 지식 브리핑
+                  </Link>
+                )}
                 {(() => {
                   const vs = getWikiVerifyState(page);
                   if (vs.status === "unverified") return null;
@@ -1147,11 +1270,14 @@ export function WikiPage() {
                 </div>
               )}
               {createdNotice && (
-                <div className="wiki-toast">
+                <div className="wiki-toast" role="status">
                   <span>
-                    <strong className="mono">{createdNotice.key}</strong> 일감을 만들고 문서에 링크를 삽입했습니다.
+                    <strong className="mono">{createdNotice.key}</strong>{" "}
+                    {createdNotice.linked
+                      ? "일감을 만들고 문서에 링크를 삽입했습니다."
+                      : "일감은 만들었지만 본문에 링크를 넣지 못했습니다. 새 일감을 만들지 않고 이 번호를 본문에 추가할 수 있습니다."}
                   </span>
-                  <Link to={`/projects/${project.id}/tasks/${createdNotice.id}`} className="btn btn-sm btn-primary">
+                  <Link to={`/projects/${project.id}/tasks/${createdNotice.id}`} state={{ returnToWiki: location.pathname + location.search + location.hash }} className="btn btn-sm btn-primary">
                     일감 열기 →
                   </Link>
                   <button type="button" className="btn btn-sm btn-ghost" onClick={() => setCreatedNotice(null)}>
@@ -1164,10 +1290,11 @@ export function WikiPage() {
                   <TableOfContents headings={extractHeadings(page.content)} />
                   <div ref={mdWrapRef} onMouseUp={handleWikiMouseUp}>
                     <Markdown
+                      sectionLinks
                       links={resolver}
                       projectKey={project.key}
                       embedVisited={[page.id]}
-                      onConvertChecklistItem={canCreate && canEdit ? (txt) => createTaskFromWiki(txt, "checklist") : undefined}
+                      onConvertChecklistItem={canCreate && canEdit ? convertChecklist : undefined}
                     >
                       {page.content}
                     </Markdown>
@@ -1176,6 +1303,7 @@ export function WikiPage() {
               ) : (
                 <p className="muted">내용 없음{canEdit && " — 편집을 눌러 작성하세요."}</p>
               )}
+              {links && <LinkedTasks key={page.id} links={links} data={taskData} />}
               {selectionPop && (
                 <div className="wiki-selection-pop-group" style={{ top: selectionPop.top, left: selectionPop.left }}>
                   <button
@@ -1424,29 +1552,28 @@ export function WikiPage() {
         )}
 
         {page && editing && canEdit && (
-          <div className="editor">
+          <div className="editor" aria-busy={saving} inert={saving}>
+            {draftFailed && <div className="alert tone-err" role="alert">이 기기에 초안을 보관할 공간이 부족합니다. 화면을 떠나기 전에 저장해 주세요.</div>}
             {conflict && (
-              <div className="alert tone-err wiki-conflict-bar" role="alert">
+              <div className="alert tone-wait wiki-conflict-bar" role="alert">
                 <div className="wiki-conflict-msg">
-                  <strong>편집 충돌 감지</strong> — 이 문서는 편집을 시작한 뒤 다른 곳에서 수정되었습니다 ({timeAgo(conflict.updated_at)}).
+                  <strong>다른 변경이 있습니다.</strong> {timeAgo(conflict.updated_at)} 저장된 내용과 내 초안을 확인하세요.
                 </div>
-                <div className="wiki-conflict-actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      setPage(conflict);
-                      setDraft(toDraft(conflict));
-                      setEditorSyncSeq((n) => n + 1);
-                      setConflict(null);
-                    }}
-                  >
-                    최신 내용 불러오기
-                  </button>
-                  <button type="button" className="btn btn-sm btn-primary" onClick={() => save(true)}>
-                    내 내용으로 덮어쓰기
-                  </button>
-                </div>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setMergeMine(currentDraft())}>
+                  변경 내용 비교
+                </button>
+                {mergeMine && (
+                  <WikiMergeDialog
+                    key={conflict.updated_at}
+                    base={restoredBase ? restoredBase.base ?? null : toDraft(page)}
+                    mine={mergeMine}
+                    latest={toDraft(conflict)}
+                    members={members}
+                    pages={pages}
+                    onApply={applyMerge}
+                    onClose={() => setMergeMine(null)}
+                  />
+                )}
               </div>
             )}
             <input
@@ -1503,6 +1630,7 @@ export function WikiPage() {
                   원문 MD
                 </button>
               </div>
+              <TaskBlockPicker key={page.id} data={taskData} onInsert={insertLiveTasks} />
               {editorMode === "wysiwyg" && (
                 <div className="wiki-crepe-quick">
                   <div className="menu-anchor">
@@ -1722,8 +1850,8 @@ export function WikiPage() {
               <button className="btn btn-ghost" onClick={cancelEdit}>
                 취소
               </button>
-              <button className="btn btn-primary" onClick={() => save()}>
-                저장
+              <button className="btn btn-primary" disabled={saving} onClick={() => save()}>
+                {saving ? "저장 중…" : conflict ? "비교하고 합치기" : "저장"}
               </button>
             </div>
           </div>
@@ -1759,10 +1887,11 @@ export function WikiPage() {
         }}
       />
     </div>
+    </TaskBlockRenderer.Provider>
   );
 }
 
-/** 문서 하단 '연결': 이 문서가 링크한 문서 · 이 문서를 링크한 문서(백링크) · 언급한 일감 */
+/** 문서 하단 '연결': 이 문서가 링크한 문서 · 이 문서를 링크한 문서(백링크) · 링크 안 된 언급 */
 function Connections({
   links,
   mentions,
@@ -1782,7 +1911,8 @@ function Connections({
   taskBase: string;
   projectKey: string;
 }) {
-  const empty = !links.outgoing.length && !links.backlinks.length && !links.tasks.length && !mentions.length;
+  const empty = !links.outgoing.length && !links.backlinks.length && !mentions.length;
+  if (empty && (links.tasks.length || links.incoming_tasks?.length || links.missing_tasks.length)) return null;
   return (
     <section className="connections">
       <h3>연결</h3>
@@ -1859,16 +1989,6 @@ function Connections({
           ))}
         </div>
       )}
-      {links.tasks.length > 0 && (
-        <div className="conn-group">
-          <span className="conn-label">언급한 일감 {links.tasks.length}</span>
-          {links.tasks.map((t) => (
-            <Link key={t.id} to={`${taskBase}/${t.id}`} className={`conn-chip task ${STAGE_TONE[t.stage]}`}>
-              <span className="dot" /> {projectKey}-{t.number} {t.title}
-            </Link>
-          ))}
-        </div>
-      )}
     </section>
   );
 }
@@ -1878,19 +1998,4 @@ function highlightNames(text: string, names: string[]) {
   const alts = names.filter((n) => n.trim().length >= 2).sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   if (!alts.length) return text;
   return text.split(new RegExp(`(${alts.join("|")})`, "gi")).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part));
-}
-
-type Draft = Pick<WikiPageType, "title" | "content" | "parent_id" | "aliases" | "page_type" | "status" | "owner_id" | "tags">;
-
-function toDraft(p: WikiPageType | null): Draft {
-  return {
-    title: p?.title ?? "",
-    content: p?.content ?? "",
-    parent_id: p?.parent_id ?? null,
-    aliases: p?.aliases ?? [],
-    page_type: p?.page_type ?? null,
-    status: p?.status ?? null,
-    owner_id: p?.owner_id ?? null,
-    tags: p?.tags ?? [],
-  };
 }

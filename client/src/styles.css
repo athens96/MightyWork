@@ -1501,7 +1501,9 @@ mark { background: color-mix(in srgb, var(--wait) 35%, transparent); color: inhe
   }
 
   /* 프로젝트 헤더 & 탭 바 */
-  .project-head { flex-wrap: wrap; gap: 8px; }
+  .project-head { flex-wrap: wrap; gap: 8px; position: relative; }
+  .project-head:has(> .danger) .title-line { padding-right: 34px; }
+  .project-head > .danger { position: absolute; top: 0; right: 0; }
   .project-head .titles { flex: 1 1 100%; }
   .project-head h1 { font-size: 20px; }
   .project-search { width: 100%; flex: 1 1 100%; height: 36px; }
@@ -4467,3 +4469,23 @@ mark.wiki-inline-hl.is-active {
     border-top: 1px solid var(--line-strong);
   }
 }
+
+
+@media (max-width: 510px) {
+  .project-head .segment { justify-content: space-between; }
+  .project-head .segment a { padding-inline: 7px; justify-content: center; flex: 1 0 auto; }
+  .project-head .segment a svg { display: none; }
+}
+
+.markdown :is(h1, h2, h3)[id^="h-"] { scroll-margin-top: 74px; }
+.markdown :is(h1, h2, h3):target { color: var(--accent); }
+.wiki-toc-list a[aria-current="location"] { color: var(--accent); font-weight: 700; }
+.wiki-heading-link {
+  display: inline-flex; align-items: center; vertical-align: middle; padding: 4px 6px;
+  color: var(--ink3); background: transparent; border: 0; border-radius: 6px;
+  opacity: 0; cursor: pointer; gap: 4px; font: 12px var(--font-body);
+}
+.markdown :is(h1, h2, h3):hover .wiki-heading-link, .wiki-heading-link:focus-visible,
+.wiki-heading-link:has([role="status"]) { opacity: 1; }
+.wiki-heading-link:hover, .wiki-heading-link:focus-visible { color: var(--accent); background: var(--accent-soft); }
+@media (hover: none) { .wiki-heading-link { opacity: 1; } }

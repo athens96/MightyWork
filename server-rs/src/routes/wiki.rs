@@ -318,7 +318,11 @@ async fn update_page(
 
     updated.updated_by = user.id.clone();
     updated.updated_at = utcnow();
-    state.db.wiki_pages.update(&updated)?;
+    if !state.db.wiki_pages.update_if_version(&updated, page.updated_at)? {
+        return Err(ApiError::conflict(
+            "저장 중 문서가 변경되었습니다. 최신 내용을 확인한 뒤 다시 저장하세요.",
+        ));
+    }
 
     if updated.title != page.title
         || updated.content != page.content
@@ -979,6 +983,30 @@ async fn save_wiki_share(
     }))
 }
 
+/// 공개 본문에는 프로젝트 내부 일감 보기 설정을 포함하지 않는다.
+/// Markdown 파서의 원문 범위를 사용해 다른 언어의 코드 예제는 보존한다.
+fn public_wiki_content(content: String) -> String {
+    use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+
+    if !content.to_ascii_lowercase().contains("mw-tasks") {
+        return content;
+    }
+    let mut out = String::with_capacity(content.len());
+    let mut cursor = 0;
+    for (event, range) in Parser::new(&content).into_offset_iter() {
+        if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event {
+            let language = info.split_whitespace().next().unwrap_or_default();
+            if language.eq_ignore_ascii_case("mw-tasks") {
+                out.push_str(&content[cursor..range.start]);
+                out.push_str("일감 목록은 프로젝트 멤버에게만 표시됩니다.");
+                cursor = range.end;
+            }
+        }
+    }
+    out.push_str(&content[cursor..]);
+    out
+}
+
 async fn get_public_wiki(
     State(state): State<AppState>,
     Path(token): Path<String>,
@@ -1011,7 +1039,7 @@ async fn get_public_wiki(
     Ok(Json(PublicWikiPage {
         project_name: project.name,
         title: page.title,
-        content: page.content,
+        content: public_wiki_content(page.content),
         page_type: page.page_type,
         status: page.status,
         tags: page.tags,

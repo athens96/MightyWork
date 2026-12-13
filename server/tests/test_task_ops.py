@@ -131,3 +131,40 @@ def test_task_watchers_receive_notifications_and_comment_reactions_toggle(app, a
     wc = auth_client.post(f"/api/projects/{project['id']}/wiki/pages/{wp['id']}/comments", json={"body": "잘 정리됨"}).json()
     wr = bob.post(f"/api/projects/{project['id']}/wiki/pages/{wp['id']}/comments/{wc['id']}/reactions", json={"emoji": "🚀"}).json()
     assert wr["reactions"] == {"🚀": ["u2"]}
+
+
+def test_bulk_deadline_validation_and_version_guard(auth_client, project):
+    url = f"/api/projects/{project['id']}/tasks"
+    first = auth_client.post(url, json={"title": "기획"}).json()
+    last = auth_client.post(url, json={"title": "개발", "start_date": "2027-02-15"}).json()
+    ids = [first["id"], last["id"], last["id"]]
+    bulk = url + "/bulk"
+    rejected = auth_client.post(bulk, json={"task_ids": ids, "due_date": "2027-02-14", "priority": "high"})
+    assert rejected.status_code == 422
+    assert auth_client.get(url + "/" + first["id"]).json()["priority"] == first["priority"]
+    accepted = auth_client.post(bulk, json={"task_ids": ids, "due_date": "2027-02-19"}).json()
+    assert accepted["affected"] == 2
+    assert all(t["due_date"] == "2027-02-19" for t in accepted["tasks"])
+    stale = auth_client.patch(url + "/" + last["id"], json={"due_date": None, "expected_updated_at": last["updated_at"]})
+    assert stale.status_code == 409
+    assert auth_client.post(bulk, json={
+        "task_ids": ids, "due_date": None, "expected_versions": {last["id"]: last["updated_at"]},
+    }).status_code == 409
+    assert auth_client.get(url + "/" + first["id"]).json()["due_date"] == "2027-02-19"
+    cleared = auth_client.post(bulk, json={"task_ids": ids, "due_date": None}).json()
+    assert cleared["affected"] == 2
+    assert all(t["due_date"] is None for t in cleared["tasks"])
+
+
+def test_bulk_commit_rolls_back_on_last_conflict(app, auth_client, project):
+    from app.models.common import utcnow
+
+    repo = app.state.db.tasks
+    base = f"/api/projects/{project['id']}/tasks"
+    a, b = (repo.get(auth_client.post(base, json={"title": title}).json()["id"]) for title in ("기획", "개발"))
+    assert not repo.update_many([
+        (a.model_copy(update={"title": "shouldrollback"}), a.updated_at),
+        (b.model_copy(update={"title": "stale"}), utcnow()),
+    ])
+    assert repo.get(a.id).title == a.title
+    assert repo.get(b.id).title == b.title

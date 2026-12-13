@@ -18,8 +18,11 @@ use crate::models::{
 use crate::routes::deps::{require_perm, require_project_access, AuthUser};
 use crate::services::audit::record_audit;
 use crate::services::graph::{full_project_graph, ProjectGraph};
+use crate::services::knowledge_brief::{build_brief, BriefRequest, KnowledgeBrief};
 use crate::services::knowledge_extract::extract_project_knowledge;
+use crate::services::knowledge_inbox::{build_inbox, InboxQuery, KnowledgeInbox};
 use crate::services::knowledge_qa::answer_question;
+use crate::services::knowledge_summary::{model_info, summarize, Summary, SummaryRequest};
 use crate::services::links::{find_mentions, mention_snippets, norm_title, project_pages};
 use crate::AppState;
 
@@ -56,6 +59,40 @@ pub fn router() -> Router<AppState> {
             patch(update_relation).delete(delete_relation),
         )
         .route("/projects/{project_id}/knowledge/qa", post(knowledge_qa))
+        .route("/projects/{project_id}/knowledge/inbox", get(knowledge_inbox))
+        .route("/projects/{project_id}/knowledge/brief", post(knowledge_brief))
+        .route("/projects/{project_id}/knowledge/brief/summarize", post(summarize_brief))
+}
+
+async fn knowledge_inbox(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Query(query): Query<InboxQuery>,
+) -> ApiResult<Json<KnowledgeInbox>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    Ok(Json(build_inbox(&state.db, &access.project, query)?))
+}
+
+async fn knowledge_brief(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<BriefRequest>,
+) -> ApiResult<Json<KnowledgeBrief>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    Ok(Json(build_brief(&state.db, &access.project, &body, "", model_info(&state.settings))?))
+}
+
+async fn summarize_brief(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<SummaryRequest>,
+) -> ApiResult<Json<Summary>> {
+    let access = require_project_access(&state, &project_id, &user)?;
+    let brief = build_brief(&state.db, &access.project, &body.query, "", model_info(&state.settings))?;
+    Ok(Json(summarize(&state.settings, &brief, &body).await?))
 }
 
 #[derive(Debug, Deserialize)]

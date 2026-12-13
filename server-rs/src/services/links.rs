@@ -14,13 +14,13 @@ pub fn wiki_link_re() -> &'static Regex {
 
 pub fn code_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?s)```.*?```|`[^`\n]*`").unwrap())
+    RE.get_or_init(|| Regex::new(r"(?s)```.*?```|~~~.*?~~~|`[^`\n]*`").unwrap())
 }
 
 fn mask_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?s)```.*?```|`[^`\n]*`|\[\[[^\[\]\n]*\]\]|\[[^\[\]\n]*\]\([^)\n]*\)").unwrap()
+        Regex::new(r"(?s)```.*?```|~~~.*?~~~|`[^`\n]*`|\[\[[^\[\]\n]*\]\]|\[[^\[\]\n]*\]\([^)\n]*\)").unwrap()
     })
 }
 
@@ -53,15 +53,19 @@ pub fn link_targets(md: &str) -> Vec<String> {
 }
 
 pub fn task_numbers(md: &str, project_key: &str) -> Vec<i64> {
-    let clean = strip_code(md);
-    let pat = format!(r"{}-(\d+)", regex::escape(project_key));
-    let Ok(re) = Regex::new(&pat) else {
+    if !md.contains(project_key) {
         return vec![];
-    };
+    }
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"([A-Z][A-Z0-9]{1,9})-([0-9]+)").unwrap());
+    let clean = strip_code(md);
     let bytes = clean.as_bytes();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for caps in re.captures_iter(&clean) {
+        if &caps[1] != project_key {
+            continue;
+        }
         let m = caps.get(0).unwrap();
         let before_ok = m.start() == 0
             || !matches!(
@@ -71,7 +75,7 @@ pub fn task_numbers(md: &str, project_key: &str) -> Vec<i64> {
         let after_ok = m.end() == bytes.len()
             || !matches!(bytes[m.end()], b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_');
         if before_ok && after_ok {
-            if let Ok(n) = caps[1].parse::<i64>() {
+            if let Ok(n) = caps[2].parse::<i64>() {
                 if seen.insert(n) {
                     out.push(n);
                 }
@@ -91,15 +95,19 @@ pub fn project_pages(db: &Database, project_id: &str) -> ApiResult<Vec<WikiPage>
 }
 
 pub fn pages_by_title(pages: &[WikiPage]) -> HashMap<String, WikiPage> {
-    let mut ordered = pages.to_vec();
+    page_refs_by_title(pages).into_iter().map(|(name, page)| (name, page.clone())).collect()
+}
+
+pub(crate) fn page_refs_by_title(pages: &[WikiPage]) -> HashMap<String, &WikiPage> {
+    let mut ordered: Vec<_> = pages.iter().collect();
     ordered.sort_by_key(|p| p.created_at);
     let mut out = HashMap::new();
     for p in &ordered {
-        out.entry(norm_title(&p.title)).or_insert_with(|| p.clone());
+        out.entry(norm_title(&p.title)).or_insert(*p);
     }
     for p in &ordered {
         for alias in &p.aliases {
-            out.entry(norm_title(alias)).or_insert_with(|| p.clone());
+            out.entry(norm_title(alias)).or_insert(*p);
         }
     }
     out

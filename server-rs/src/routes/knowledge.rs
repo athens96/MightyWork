@@ -6,7 +6,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ApiError, ApiResult};
-use crate::models::{utcnow, Permission, PipelineStage, WikiPage, WikiPageSummary};
+use crate::models::{utcnow, Permission, PipelineStage, Task, WikiPage, WikiPageSummary};
 use crate::routes::deps::{require_active_task, require_perm, require_project_access, AuthUser};
 use crate::services::access::accessible_projects;
 use crate::services::graph::{local_graph, LocalGraph};
@@ -109,6 +109,17 @@ struct TaskRef {
     stage: PipelineStage,
 }
 
+impl From<&Task> for TaskRef {
+    fn from(task: &Task) -> Self {
+        Self {
+            id: task.id.clone(),
+            number: task.number,
+            title: task.title.clone(),
+            stage: task.stage,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 struct BacklinkItem {
     #[serde(flatten)]
@@ -121,6 +132,7 @@ struct PageLinks {
     outgoing: Vec<OutgoingLink>,
     backlinks: Vec<BacklinkItem>,
     tasks: Vec<TaskRef>,
+    incoming_tasks: Vec<TaskRef>,
     missing_tasks: Vec<i64>,
 }
 
@@ -164,17 +176,25 @@ async fn page_links(
         .map(|t| (t.number, t))
         .collect();
 
+    // 제목과 별칭이 충돌할 때는 위키 본문과 동일하게 실제 해석된 문서로만 연결한다.
+    let mut incoming_tasks: Vec<_> = tasks_by_num
+        .values()
+        .filter(|t| t.triage_status.is_none() && t.description.contains("[["))
+        .filter(|t| {
+            link_targets(&t.description).iter().any(|title| {
+                by_title.get(&norm_title(title)).is_some_and(|target| target.id == page.id)
+            })
+        })
+        .map(TaskRef::from)
+        .collect();
+    incoming_tasks.sort_unstable_by_key(|task| task.number);
+
     let numbers = task_numbers(&page.content, &access.project.key);
     let mut tasks = Vec::new();
     let mut missing_tasks = Vec::new();
     for n in numbers {
         if let Some(t) = tasks_by_num.get(&n) {
-            tasks.push(TaskRef {
-                id: t.id.clone(),
-                number: t.number,
-                title: t.title.clone(),
-                stage: t.stage,
-            });
+            tasks.push(TaskRef::from(t));
         } else {
             missing_tasks.push(n);
         }
@@ -184,6 +204,7 @@ async fn page_links(
         outgoing,
         backlinks: bl_summaries,
         tasks,
+        incoming_tasks,
         missing_tasks,
     }))
 }

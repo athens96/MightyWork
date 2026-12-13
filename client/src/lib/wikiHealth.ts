@@ -72,7 +72,7 @@ export function applyInlineCommentHighlights(
       acceptNode(node) {
         const parent = node.parentElement;
         if (!parent) return NodeFilter.FILTER_REJECT;
-        if (parent.closest("pre, code, script, style, button, .md-mermaid-card, mark.wiki-inline-hl")) {
+        if (parent.closest("pre, code, script, style, button, .md-mermaid-card, .wiki-tasks, .wiki-embed-card, mark.wiki-inline-hl")) {
           return NodeFilter.FILTER_REJECT;
         }
         return node.nodeValue && node.nodeValue.trim().length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;

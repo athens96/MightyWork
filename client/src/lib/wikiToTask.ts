@@ -1,3 +1,5 @@
+import { markdownFences } from "./markdownHelpers";
+
 /** 위키 체크리스트 항목 및 선택 텍스트에 새로 만든 일감 키(MW-12)를 안전하게 삽입하는 순수 유틸. */
 
 function escapeRegex(s: string): string {
@@ -27,15 +29,11 @@ export function injectTaskKeyIntoChecklist(content: string, itemText: string, ta
   if (!target) return content;
 
   const lines = content.split("\n");
-  let inFence = false;
+  const fences = markdownFences(lines);
   let replaced = false;
 
-  const next = lines.map((line) => {
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence;
-      return line;
-    }
-    if (inFence || replaced) return line;
+  const next = lines.map((line, index) => {
+    if (fences[index] || replaced) return line;
     const m = /^(\s*[-*+]\s+\[[ xX]\]\s+)(.+)$/.exec(line);
     if (!m) return line;
     const body = m[2];
@@ -60,29 +58,25 @@ export function injectTaskKeyIntoSelection(content: string, selectedText: string
   if (!needle) return content;
 
   const lines = content.split("\n");
-  let inFence = false;
-  let replaced = false;
-
-  const candidates = [needle, needle.split("\n")[0].trim()].filter(Boolean);
-
-  for (const cand of candidates) {
-    inFence = false;
-    const updated = lines.map((line) => {
-      if (/^\s*```/.test(line)) {
-        inFence = !inFence;
-        return line;
-      }
-      if (inFence || replaced) return line;
-      const idx = line.indexOf(cand);
-      if (idx !== -1) {
-        replaced = true;
-        const end = idx + cand.length;
-        return `${line.slice(0, end)} (${taskKey})${line.slice(end)}`;
-      }
-      return line;
-    });
-    if (replaced) return updated.join("\n");
+  const fences = markdownFences(lines);
+  const existing = new RegExp(`(?<![A-Za-z0-9])${escapeRegex(taskKey)}(?![A-Za-z0-9])`);
+  if (lines.some((line, i) => !fences[i] && existing.test(line))) return content;
+  const candidate = needle.split("\n")[0].trim();
+  if (!candidate) return content;
+  for (const [index, line] of lines.entries()) {
+    if (fences[index]) continue;
+    // 링크 주소, 인라인 코드 및 위키 링크의 텍스트를 본문과 혼동하지 않는다.
+    const searchable = line.replace(/(`+).*?\1|\[\[.*?\]\]|\]\([^)]*\)/g, (s) => "\0".repeat(s.length));
+    const pos = searchable.indexOf(candidate);
+    if (pos !== -1) {
+      const end = pos + candidate.length;
+      lines[index] = `${line.slice(0, end)} (${taskKey})${line.slice(end)}`;
+      return lines.join("\n");
+    }
   }
 
-  return `${content.trimEnd()}\n\n- 관련 일감: ${taskKey}`;
+  const last = fences.at(-1);
+  const position = last?.end === null ? last.start : lines.length;
+  lines.splice(position, 0, "", `- 관련 일감: ${taskKey}`, ...(position < lines.length ? [""] : []));
+  return lines.join("\n");
 }

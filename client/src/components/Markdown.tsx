@@ -4,25 +4,29 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import "highlight.js/styles/github-dark.css";
 import { requestFile } from "../api/http";
-import { parseCalloutHeader, parseToggleHeader, slugifyHeading, type HeadingItem } from "../lib/markdownHelpers";
+import { headingFromHash, headingsByLine, parseCalloutHeader, parseToggleHeader, slugifyHeading, type HeadingItem } from "../lib/markdownHelpers";
 import { extractMarkdownSection, splitWikiEmbedBlocks } from "../lib/wikiTransclusion";
 import { fetchWikiPreview } from "../lib/wikiPreviewCache";
 import { hasTaskKey } from "../lib/wikiToTask";
 import { MISSING_PREFIX, remarkWikiLinks, type LinkResolver } from "../lib/wikilinks";
 import type { WikiPage } from "../types";
 import { LinkHoverCard, type HoverCardTarget } from "./LinkHoverCard";
+import { LinkIcon } from "./icons";
+import { TaskBlockRenderer } from "./TaskBlockRenderer";
 import { MediaLightbox, type LightboxMedia } from "./MediaLightbox";
 
 const MermaidBlock = lazy(() => import("./MermaidBlock"));
@@ -102,12 +106,16 @@ function CodeBlockPre({
   onExpandSvg?: (svgHtml: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const renderTaskBlock = useContext(TaskBlockRenderer);
   const codeChild = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children : null;
   const className = codeChild?.props.className ?? "";
   const langMatch = LANG_RE.exec(className);
   const lang = langMatch?.[1]?.toLowerCase() ?? "";
   const rawCode = extractNodeText(codeChild ? codeChild.props.children : children).replace(/\n$/, "");
 
+  if (lang === "mw-tasks") {
+    return renderTaskBlock ? renderTaskBlock(rawCode) : <div className="muted">일감 목록은 프로젝트 위키에서 볼 수 있습니다.</div>;
+  }
   if (lang === "mermaid") {
     return (
       <Suspense fallback={<div className="md-mermaid-card md-mermaid-loading muted">다이어그램 불러오는 중…</div>}>
@@ -196,27 +204,76 @@ interface RenderHooks {
   onHoverLeave: () => void;
 }
 
+function HeadingLink({ heading }: { heading: HeadingItem }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const copy = async () => {
+    const url = new URL(window.location.href);
+    url.hash = heading.id;
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setCopied(true);
+    } catch {
+      window.prompt("문단 링크를 복사하세요.", url.href);
+    }
+  };
+  return (
+    <button className="wiki-heading-link" type="button" onClick={copy}
+      aria-label={`${heading.text} 문단 링크 복사`} title="문단 링크 복사">
+      <LinkIcon size={14} />
+      {copied && <span role="status">복사됨</span>}
+    </button>
+  );
+}
+
+function SectionLink({ hash, title, className, children }: { hash: string; title?: string; className?: string; children: ReactNode }) {
+  const { pathname, search, hash: current } = useLocation();
+  const id = headingFromHash(hash);
+  return (
+    <Link to={{ pathname, search, hash }} title={title} className={className} preventScrollReset
+      aria-current={id && id === headingFromHash(current) ? "location" : undefined}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.button !== 0) return;
+        if (id && id === headingFromHash(current)) {
+          e.preventDefault();
+          document.getElementById(id)?.scrollIntoView({ block: "start" });
+        }
+      }}>
+      {children}
+    </Link>
+  );
+}
+
 function makeComponents(
   resolver: LinkResolver | undefined,
   onConvertChecklistItem: ((text: string) => void) | undefined,
   projectKey: string | undefined,
-  seenHeadings: Map<string, number>,
+  headings: Map<number, HeadingItem>,
+  scope: string,
   hooks: RenderHooks,
+  pre: Components["pre"],
+  returnToWiki: string | undefined,
 ): Components {
-  const headingId = (children: ReactNode) => slugifyHeading(extractNodeText(children).trim(), seenHeadings);
+  const heading = (Tag: "h1" | "h2" | "h3"): Components["h1"] => ({ node, children }) => {
+    const item = headings.get(node?.position?.start.line ?? 0);
+    return (
+      <Tag id={item ? scope + item.id : undefined}>
+        {children}
+        {item && !scope && <HeadingLink heading={item} />}
+      </Tag>
+    );
+  };
 
   return {
-    h1: ({ children }) => <h1 id={headingId(children)}>{children}</h1>,
-    h2: ({ children }) => <h2 id={headingId(children)}>{children}</h2>,
-    h3: ({ children }) => <h3 id={headingId(children)}>{children}</h3>,
+    h1: heading("h1"),
+    h2: heading("h2"),
+    h3: heading("h3"),
     blockquote: ({ children }) => renderBlockquote(children),
-    pre: ({ children }) => (
-      <CodeBlockPre
-        onExpandSvg={(svgHtml) => hooks.onOpenLightbox({ kind: "svg", html: svgHtml, title: "Mermaid 다이어그램" })}
-      >
-        {children}
-      </CodeBlockPre>
-    ),
+    pre,
     img: ({ src, alt, title }) => (
       <AuthImage src={src} alt={alt} title={title} onOpenLightbox={hooks.onOpenLightbox} />
     ),
@@ -264,6 +321,7 @@ function makeComponents(
           return (
             <Link
               to={href}
+              state={returnToWiki ? { returnToWiki } : undefined}
               className={`issue-smart-chip stage-${taskInfo.stage}`}
               onMouseEnter={(e) =>
                 hooks.onHoverEnter({
@@ -310,22 +368,16 @@ function makeComponents(
 
       // 같은 문서 내 헤딩 앵커 (#h-...) 부드럽게 스크롤
       if (href.startsWith("#")) {
-        const targetId = href.slice(1);
+        if (!scope) return <SectionLink hash={href} title={title ?? undefined} className={className}>{children}</SectionLink>;
+        const targetId = scope + headingFromHash(href);
         return (
-          <a
-            href={href}
-            title={title ?? undefined}
-            className={className}
-            onClick={(e) => {
-              const el = document.getElementById(targetId);
-              if (el) {
-                e.preventDefault();
-                el.scrollIntoView({ behavior: "smooth", block: "start" });
-              }
-            }}
-          >
-            {children}
-          </a>
+          <a href={href} title={title ?? undefined} className={className} onClick={(e) => {
+            const el = document.getElementById(targetId);
+            if (el && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+              e.preventDefault();
+              el.scrollIntoView({ block: "start" });
+            }
+          }}>{children}</a>
         );
       }
 
@@ -364,15 +416,7 @@ export function TableOfContents({ headings }: { headings: HeadingItem[] }) {
         <ol className="wiki-toc-list">
           {headings.map((h) => (
             <li key={h.id} className={`toc-l${h.level}`}>
-              <a
-                href={`#${h.id}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  document.getElementById(h.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                }}
-              >
-                {h.text}
-              </a>
+              <SectionLink hash={`#${h.id}`}>{h.text}</SectionLink>
             </li>
           ))}
         </ol>
@@ -503,6 +547,7 @@ export function Markdown({
   links,
   onConvertChecklistItem,
   projectKey,
+  sectionLinks = false,
   embedDepth = 0,
   embedVisited = [],
 }: {
@@ -511,6 +556,7 @@ export function Markdown({
   links?: LinkResolver;
   onConvertChecklistItem?: (text: string) => void;
   projectKey?: string;
+  sectionLinks?: boolean;
   embedDepth?: number;
   embedVisited?: string[];
 }) {
@@ -578,9 +624,50 @@ export function Markdown({
   };
 
   const remarkPlugins = useMemo(() => (links ? [remarkGfm, remarkWikiLinks(links)] : [remarkGfm]), [links]);
-  const rehypePlugins = useMemo(() => [[rehypeHighlight, { plainText: ["mermaid"] }] as [typeof rehypeHighlight, { plainText: string[] }]], []);
+  const rehypePlugins = useMemo(() => [[rehypeHighlight, { plainText: ["mermaid", "mw-tasks"] }] as [typeof rehypeHighlight, { plainText: string[] }]], []);
 
   const embedVisitedKey = embedVisited.join(",");
+  const location = useLocation();
+  const localId = useId();
+  const scope = sectionLinks ? "" : localId + "-";
+  const article = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!sectionLinks || !location.hash) return;
+    const id = headingFromHash(location.hash);
+    if (!id.startsWith("h-")) return;
+    const root = article.current;
+    if (!root) return;
+    let frame = 0;
+    const align = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const target = document.getElementById(id);
+        if (target && root.contains(target)) target.scrollIntoView({ block: "start", behavior: "instant" });
+      });
+    };
+    // 느리게 도착한 임베드/일감으로 위치가 밀리는 동안만 보정하고 사용자가 조작하면 중단한다.
+    const observer = new ResizeObserver(align);
+    const events = ["wheel", "touchstart", "pointerdown", "keydown"];
+    const stop = () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      for (const event of events) window.removeEventListener(event, stop, true);
+    };
+    const timer = window.setTimeout(stop, 3500);
+    for (const event of events) window.addEventListener(event, stop, { capture: true, passive: true });
+    observer.observe(root);
+    align();
+    return stop;
+  }, [sectionLinks, location.pathname, location.hash]);
+  const returnToWiki = links && location.pathname.startsWith(`/projects/${links.projectId}/wiki/`)
+    ? location.pathname + location.search + location.hash : undefined;
+  // 일감 변경으로 링크 정보가 갱신돼도 펼쳐 둔 목록과 코드 블록을 유지한다.
+  const renderPre = useCallback(({ children }: { children?: ReactNode }) => (
+    <CodeBlockPre onExpandSvg={(svgHtml) => setLightbox({ kind: "svg", html: svgHtml, title: "Mermaid 다이어그램" })}>
+      {children}
+    </CodeBlockPre>
+  ), []);
 
   // hoverTarget / lightbox 상태 변경 시 본문(Mermaid·AuthImage·코드블록·임베드)이 언마운트/재렌더되지 않도록 메모이즈
   const renderedMarkdown = useMemo(() => {
@@ -589,26 +676,16 @@ export function Markdown({
       onHoverEnter: (t) => hooksRef.current.onHoverEnter(t),
       onHoverLeave: () => hooksRef.current.onHoverLeave(),
     };
-    const seenHeadings = new Map<string, number>();
-    const components = makeComponents(links, onConvertChecklistItem, projectKey, seenHeadings, stableHooks);
-
-    if (!links) {
-      return (
-        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
-          {children}
-        </ReactMarkdown>
-      );
-    }
-
+    const seen = new Map<string, number>();
+    const render = (source: string, key: string) => (
+      <ReactMarkdown key={key} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
+        components={makeComponents(links, onConvertChecklistItem, projectKey, headingsByLine(source, seen),
+          scope, stableHooks, renderPre, returnToWiki)}>
+        {source}
+      </ReactMarkdown>
+    );
+    if (!links) return render(children, "md-0");
     const segments = splitWikiEmbedBlocks(children);
-    if (segments.length === 1 && segments[0].kind === "markdown") {
-      return (
-        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
-          {children}
-        </ReactMarkdown>
-      );
-    }
-
     const visited = embedVisitedKey ? embedVisitedKey.split(",") : [];
     return segments.map((seg, idx) =>
       seg.kind === "embed" ? (
@@ -622,15 +699,13 @@ export function Markdown({
           projectKey={projectKey}
         />
       ) : (
-        <ReactMarkdown key={`md-${idx}`} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
-          {seg.content}
-        </ReactMarkdown>
+        render(seg.content, `md-${idx}`)
       ),
     );
-  }, [children, links, onConvertChecklistItem, projectKey, remarkPlugins, rehypePlugins, embedDepth, embedVisitedKey]);
+  }, [children, links, onConvertChecklistItem, projectKey, remarkPlugins, rehypePlugins, embedDepth, embedVisitedKey, renderPre, returnToWiki, scope]);
 
   return (
-    <div className={`markdown ${className}`}>
+    <div className={`markdown ${className}`} ref={article}>
       {renderedMarkdown}
       <MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
       <LinkHoverCard target={hoverTarget} onKeepOpen={onHoverKeepOpen} onLeave={onHoverLeave} />

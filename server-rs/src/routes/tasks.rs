@@ -213,8 +213,9 @@ fn ensure_assignee_is_member(db: &Database, project: &Project, assignee_id: Opti
 
 fn validate_parent(db: &Database, project_id: &str, task_id: Option<&str>, parent_id: Option<&str>) -> ApiResult<()> {
     let mut current = parent_id.map(str::to_string);
+    let mut seen = HashSet::new();
     while let Some(cur) = current {
-        if task_id == Some(cur.as_str()) {
+        if task_id == Some(cur.as_str()) || !seen.insert(cur.clone()) {
             return Err(ApiError::bad_request("Task cannot be nested under itself"));
         }
         let parent = db
@@ -647,6 +648,10 @@ async fn create_task(
 #[derive(Debug, Deserialize)]
 struct TaskBulkRequest {
     task_ids: Vec<String>,
+    #[serde(default)]
+    expected_versions: HashMap<String, chrono::DateTime<Utc>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    due_date: Option<Option<NaiveDate>>,
     stage: Option<PipelineStage>,
     priority: Option<Priority>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -693,6 +698,7 @@ async fn bulk_update_tasks(
 
     let mut seen = HashSet::new();
     let mut updated_reads = Vec::new();
+    let mut changes = Vec::new();
     let mut affected = 0usize;
 
     for tid in body.task_ids {
@@ -704,6 +710,9 @@ async fn bulk_update_tasks(
         };
         if task.project_id != access.project.id || task.deleted_at.is_some() {
             continue;
+        }
+        if !body.delete && body.expected_versions.get(&tid).is_some_and(|v| *v != task.updated_at) {
+            return Err(ApiError::conflict("선택한 일감이 변경되었습니다. 최신 내용을 확인해 주세요."));
         }
         if body.delete {
             soft_delete_task(&state.db, &task, &user.id)?;
@@ -720,6 +729,11 @@ async fn bulk_update_tasks(
 
         let mut updated = task.clone();
         let mut changed = false;
+        if let Some(due) = body.due_date {
+            validate_dates(task.start_date, due)?;
+            updated.due_date = due;
+            changed = task.due_date != due;
+        }
         if let Some(st) = body.stage {
             updated.stage = st;
             changed = true;
@@ -765,7 +779,15 @@ async fn bulk_update_tasks(
             continue;
         }
         updated.updated_at = utcnow();
-        state.db.tasks.update(&updated)?;
+        changes.push((task, updated));
+    }
+
+    if !changes.is_empty()
+        && !state.db.tasks.update_many_if_version(changes.iter().map(|(old, new)| (new, old.updated_at)))?
+    {
+        return Err(ApiError::conflict("일감이 변경되어 일괄 편집을 취소했습니다."));
+    }
+    for (task, updated) in changes {
         record_changes(&state.db, &task, &updated, &user.id, None);
         publish_event(
             &state.db,
@@ -816,6 +838,10 @@ async fn update_task(
     let access = require_project_access(&state, &project_id, &user)?;
     require_perm(&access, Permission::Edit)?;
     let task = require_active_task(&state, &access.project.id, &task_id)?;
+
+    if body.expected_updated_at.is_some_and(|expected| expected != task.updated_at) {
+        return Err(ApiError::conflict("이 일감은 이미 변경되었습니다. 최신 내용을 확인해 주세요."));
+    }
 
     let mut updated = task.clone();
     if let Some(title_opt) = body.title {
@@ -887,7 +913,9 @@ async fn update_task(
 
     validate_dates(updated.start_date, updated.due_date)?;
     updated.updated_at = utcnow();
-    state.db.tasks.update(&updated)?;
+    if !state.db.tasks.update_if_version(&updated, task.updated_at)? {
+        return Err(ApiError::conflict("저장 중 일감이 변경되었습니다. 다시 확인해 주세요."));
+    }
     record_changes(&state.db, &task, &updated, &user.id, None);
 
     let link = format!("/projects/{}/tasks/{}", access.project.id, updated.id);

@@ -3,6 +3,8 @@ export type WikiRefreshPlan = {
   page: boolean;
   links: boolean;
   comments: boolean;
+  tasks?: boolean;
+  pipeline?: boolean;
 };
 
 /**
@@ -23,12 +25,14 @@ export function planWikiRefresh(event: string, data: Record<string, unknown>, ac
       comments: false,
     };
   }
-  if (event.startsWith("task.")) {
+  if (event.startsWith("task.") || event === "pipeline.updated") {
     return {
       tree: false,
       page: false,
       links: Boolean(activePageId),
       comments: false,
+      tasks: true,
+      pipeline: event === "pipeline.updated" || undefined,
     };
   }
   return { tree: false, page: false, links: false, comments: false };

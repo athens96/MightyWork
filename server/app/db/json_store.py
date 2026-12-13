@@ -3,7 +3,8 @@ import os
 import tempfile
 import threading
 from pathlib import Path
-from typing import Callable
+from datetime import datetime
+from typing import Callable, Sequence
 
 from app.db.base import Repository, T
 
@@ -57,13 +58,25 @@ class JsonFileRepository(Repository[T]):
             self._flush()
         return entity
 
-    def update(self, entity: T) -> T | None:
+    def update(self, entity: T, *, expected_updated_at: datetime | None = None) -> T | None:
+        return entity if self.update_many([(entity, expected_updated_at)]) else None
+
+    def update_many(self, changes: Sequence[tuple[T, datetime | None]]) -> bool:
         with self._lock:
-            if entity.id not in self._items:
-                return None
-            self._items[entity.id] = entity.model_copy(deep=True)
-            self._flush()
-        return entity
+            previous = {}
+            for entity, expected in changes:
+                current = self._items.get(entity.id)
+                if current is None or (expected is not None and current.updated_at != expected):
+                    return False
+                previous[entity.id] = current
+            try:
+                for entity, _ in changes:
+                    self._items[entity.id] = entity.model_copy(deep=True)
+                self._flush()
+            except BaseException:
+                self._items.update(previous)
+                raise
+        return True
 
     def delete(self, entity_id: str) -> bool:
         with self._lock:

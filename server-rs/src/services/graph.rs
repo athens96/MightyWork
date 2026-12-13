@@ -4,8 +4,8 @@ use serde::Serialize;
 
 use crate::db::Database;
 use crate::error::ApiResult;
-use crate::models::{Project, Task};
-use crate::services::links::{link_targets, norm_title, pages_by_title, project_pages, task_numbers};
+use crate::models::{Project, Task, TaskLink, WikiPage};
+use crate::services::links::{link_targets, norm_title, page_refs_by_title, project_pages, task_numbers};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GraphNode {
@@ -52,11 +52,21 @@ pub fn project_edges(
         .into_iter()
         .filter(|t| t.deleted_at.is_none())
         .collect();
-    let by_title = pages_by_title(&pages);
+    let links = db.task_links.list_by_project(&project.id)?;
+    Ok(document_graph(project, &pages, &tasks, &links))
+}
+
+pub(crate) fn document_graph(
+    project: &Project,
+    pages: &[WikiPage],
+    tasks: &[Task],
+    links: &[TaskLink],
+) -> (HashMap<String, GraphNode>, Vec<GraphEdge>) {
+    let by_title = page_refs_by_title(pages);
     let by_number: HashMap<i64, &Task> = tasks.iter().map(|t| (t.number, t)).collect();
 
     let mut nodes: HashMap<String, GraphNode> = HashMap::new();
-    for p in &pages {
+    for p in pages {
         let id = format!("wiki:{}", p.id);
         nodes.insert(
             id.clone(),
@@ -71,7 +81,7 @@ pub fn project_edges(
             },
         );
     }
-    for t in &tasks {
+    for t in tasks {
         let id = format!("task:{}", t.id);
         nodes.insert(
             id.clone(),
@@ -99,7 +109,7 @@ pub fn project_edges(
         }
     };
 
-    for p in &pages {
+    for p in pages {
         let src = format!("wiki:{}", p.id);
         for title in link_targets(&p.content) {
             if let Some(target) = by_title.get(&norm_title(&title)) {
@@ -115,7 +125,7 @@ pub fn project_edges(
             add(&mut edges, &nodes, src, format!("wiki:{pid}"), "parent", None);
         }
     }
-    for t in &tasks {
+    for t in tasks {
         let src = format!("task:{}", t.id);
         for title in link_targets(&t.description) {
             if let Some(target) = by_title.get(&norm_title(&title)) {
@@ -131,7 +141,7 @@ pub fn project_edges(
             add(&mut edges, &nodes, src, format!("task:{pid}"), "parent", None);
         }
     }
-    for tl in db.task_links.list_by_project(&project.id)? {
+    for tl in links {
         add(
             &mut edges,
             &nodes,
@@ -151,7 +161,7 @@ pub fn project_edges(
             label,
         })
         .collect();
-    Ok((nodes, edge_list))
+    (nodes, edge_list)
 }
 
 pub fn local_graph(

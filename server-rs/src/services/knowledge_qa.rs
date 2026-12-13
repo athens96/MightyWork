@@ -30,7 +30,7 @@ const STOPWORDS: &[&str] = &[
     "what", "how", "why", "where", "when", "who", "is", "are", "the", "for", "and", "with", "about",
 ];
 
-fn extract_keywords(question: &str) -> Vec<String> {
+pub(crate) fn extract_keywords(question: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for m in token_re().find_iter(question) {

@@ -154,6 +154,12 @@ async def test_oauth_flow_and_tools(server):
         assert linked["kind"] == "blocks"
         qa = (await call(client, "ask_knowledge_graph", {"project": "MW", "question": "MCP 가이드가 무엇인가요?"})).structured_content
         assert "MCP 가이드" in qa["answer"]
+        brief = (await call(client, "get_knowledge_brief", {"project": "MW", "question": "MW-1"})).structured_content
+        assert brief["sources"][0]["key"] == "MW-1"
+        gaps = (await call(client, "list_knowledge_gaps", {"project": "MW"})).structured_content
+        assert gaps["undocumented_count"] == 0 and "recent_tasks" not in gaps
+        assert any(s["title"] == "MCP 가이드" and s["link"].startswith("http") for s in brief["sources"])
+        assert any(c["kind"] == "blocks" for c in brief["connections"])
 
         cyc = (await call(client, "create_cycle", {"project": "MW", "name": "2026-11", "start_date": "2026-11-01", "end_date": "2026-11-30", "status": "active"})).structured_content
         ms = (await call(client, "create_milestone", {"project": "MW", "name": "v0.2 출시", "status": "active"})).structured_content

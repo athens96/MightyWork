@@ -15,6 +15,10 @@ export interface RenderedDiffRow {
 export function computeLineDiff(fromText: string, toText: string): DiffLine[] {
   const a = fromText ? fromText.replace(/\r\n/g, "\n").split("\n") : [];
   const b = toText ? toText.replace(/\r\n/g, "\n").split("\n") : [];
+  return computeLineArrayDiff(a, b);
+}
+
+export function computeLineArrayDiff(a: string[], b: string[]): DiffLine[] {
   const m = a.length;
   const n = b.length;
 

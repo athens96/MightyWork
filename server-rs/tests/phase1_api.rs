@@ -627,6 +627,7 @@ async fn wiki_optimistic_lock_revisions_rename_propagation_and_trash() {
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
+    let mut competing = app.db.wiki_pages.get(target_id).unwrap().unwrap();
     // Rename Target -> Renamed Target with matching expected_updated_at
     let (status, _, _) = app
         .req(
@@ -642,6 +643,16 @@ async fn wiki_optimistic_lock_revisions_rename_propagation_and_trash() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+
+    // A writer that passed the earlier read check cannot replace the winning revision.
+    let previous = competing.updated_at;
+    competing.content = "obsolete edit".into();
+    competing.updated_at = mightywork_server::models::utcnow();
+    assert!(!app.db.wiki_pages.update_if_version(&competing, previous).unwrap());
+    assert_eq!(
+        app.db.wiki_pages.get(target_id).unwrap().unwrap().content,
+        "Line 1\nLine 2 edited"
+    );
 
     // Verify link propagation updated Referrer's [[Target]] -> [[Renamed Target]]
     let (_, _, ref_after) = app

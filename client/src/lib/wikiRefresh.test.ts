@@ -44,13 +44,16 @@ describe("planWikiRefresh", () => {
     });
   });
 
-  it("task.* refreshes active page links only", () => {
+  it("task.* refreshes live results and links without replacing the open page", () => {
     expect(planWikiRefresh("task.updated", { task_id: "t1" }, "p1")).toEqual({
       tree: false,
       page: false,
       links: true,
       comments: false,
+      tasks: true,
     });
+    expect(planWikiRefresh("task.created", {}, undefined)).toMatchObject({ tasks: true, links: false });
+    expect(planWikiRefresh("pipeline.updated", {}, "p1")).toMatchObject({ pipeline: true, page: false });
   });
 });
 

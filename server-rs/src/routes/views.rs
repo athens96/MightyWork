@@ -37,8 +37,8 @@ async fn create_view(
     if name.is_empty() || name.chars().count() > 60 {
         return Err(ApiError::unprocessable("name must be 1..60 chars"));
     }
-    if !matches!(body.layout.as_str(), "board" | "list" | "timeline") {
-        return Err(ApiError::unprocessable("layout must be board, list, or timeline"));
+    if !matches!(body.layout.as_str(), "board" | "list" | "timeline" | "calendar") {
+        return Err(ApiError::unprocessable("layout must be board, list, timeline, or calendar"));
     }
     let now = utcnow();
     let v = SavedView {

@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
-from typing import Callable, Generic, TypeVar
+from datetime import datetime
+from typing import Callable, Generic, Sequence, TypeVar
 
 from app.models.common import Entity
 
@@ -23,8 +24,12 @@ class Repository(ABC, Generic[T]):
     def create(self, entity: T) -> T: ...
 
     @abstractmethod
-    def update(self, entity: T) -> T | None:
-        """같은 id 의 객체를 교체한다. 없으면 None."""
+    def update(self, entity: T, *, expected_updated_at: datetime | None = None) -> T | None:
+        """같은 id의 객체를 교체한다. 객체가 없거나 요청한 버전과 다르면 None을 반환한다."""
+
+    @abstractmethod
+    def update_many(self, changes: Sequence[tuple[T, datetime | None]]) -> bool:
+        """모든 대상 행이 예상 버전일 때에만 한 번에 교체한다."""
 
     @abstractmethod
     def delete(self, entity_id: str) -> bool: ...

@@ -217,7 +217,7 @@ def extract_project_knowledge(db: Database, project: Project) -> ExtractResult:
 
     # 3b) 일감 설명에서 두 엔티티가 함께 언급된 경우 관계 후보 추출
     active_entities = [e for e in db.knowledge_entities.list(lambda e: e.project_id == project.id) if e.status != "rejected"]
-    for task in db.tasks.list(lambda t: t.project_id == project.id):
+    for task in db.tasks.list(lambda t: t.project_id == project.id and t.deleted_at is None):
         if not task.description.strip():
             continue
         t_ref = SourceRef(source_type="task", source_id=task.id, title=f"{project.key}-{task.number} {task.title}", excerpt=_first_excerpt(task.description))

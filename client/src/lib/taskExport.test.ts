@@ -67,3 +67,21 @@ describe("taskExport", () => {
     expect(report).toContain("MW-4");
   });
 });
+
+it("CSV의 수식으로 오인되는 제목과 레이블을 텍스트로 내보낸다", () => {
+  const sample = { ...sampleTask, title: "  =1+1", tags: ["@팀"], version: "+버전" };
+  const csv = tasksToCsv([sample], { projectKey: "MW", stages, usersById });
+  expect(csv).toContain(",'  =1+1,");
+  expect(csv).toContain(",'+버전,");
+  expect(csv).toContain(",'@팀,");
+  expect(csv).toContain(",3,");
+});
+
+it("복사한 표의 제목이 위키 임베드와 이미지로 바뀌지 않는다", () => {
+  const sample = { ...sampleTask, title: "작업 ![[회의]] · ![첨부](test)\r다음 줄" };
+  const md = tasksToMarkdownTable([sample], { projectKey: "MW", stages, usersById });
+  expect(md).not.toContain("![[");
+  expect(md).not.toContain("![첨부]");
+  expect(md).not.toContain("\r");
+  expect(md).toContain("회의");
+});

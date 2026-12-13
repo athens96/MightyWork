@@ -1,0 +1,83 @@
+.wiki-tasks {
+  margin: 16px 0;
+  border-radius: 13px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  color: var(--ink);
+  font: 13px/1.45 var(--font-body);
+  container-type: inline-size;
+}
+.wiki-linked-tasks { margin-top: 24px; }
+.wiki-tasks-head, .wiki-task-row, .wiki-tasks-open, .wiki-tasks-progress,
+.wiki-task-picker, .wiki-task-insert, .wiki-tasks-expand {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.wiki-tasks-head { padding: 10px 13px; background: var(--card-raised); min-height: 44px; flex-wrap: wrap; }
+.wiki-tasks-head > svg { flex: none; color: var(--ink2); }
+.wiki-tasks-head strong { overflow-wrap: anywhere; }
+.wiki-task-count { color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.wiki-tasks-head .wiki-tasks-open, .wiki-tasks-head .btn { margin-inline-start: auto; }
+.wiki-tasks-head .btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.wiki-tasks-head .wiki-tasks-open { gap: 3px; font-weight: 600; font-size: 12px; text-decoration: none; color: var(--accent); }
+.wiki-tasks-head .wiki-tasks-open:hover { text-decoration: underline; }
+.wiki-tasks-progress { padding: 7px 13px; font-size: 11px; font-weight: 650; color: var(--ink2); }
+.wiki-tasks-progress progress {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border-radius: 6px;
+  background-color: var(--track);
+  border: 0;
+  overflow: hidden;
+  accent-color: var(--done);
+}
+.wiki-tasks-progress progress::-webkit-progress-bar { background: var(--track); }
+.wiki-tasks-progress progress::-webkit-progress-value { background: var(--done); border-radius: 6px; }
+.wiki-task-rows { max-height: 440px; overflow-y: auto; }
+.wiki-task-rows .wiki-task-row {
+  min-height: 42px;
+  padding: 8px 13px;
+  text-decoration: none;
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+  outline-offset: -3px;
+}
+.wiki-task-row:hover { background: var(--card-raised); }
+.wiki-task-number { font-size: 11px; color: var(--tone-text); font-weight: 650; flex-shrink: 0; }
+.wiki-task-title { flex: 1; font-weight: 550; min-width: 0; overflow-wrap: anywhere; }
+.wiki-task-row.is-complete .wiki-task-title { text-decoration: line-through; color: var(--ink3); }
+.wiki-task-row:hover .wiki-task-title { color: var(--accent); }
+.wiki-task-row time, .wiki-task-source { font-size: 11px; color: var(--ink3); white-space: nowrap; }
+.wiki-task-row time.is-overdue, .wiki-missing-tasks { color: var(--err-text); }
+.wiki-task-row .avatar { margin: 0; flex: none; }
+.wiki-tasks-expand {
+  justify-content: center;
+  width: 100%;
+  border: 0;
+  background: var(--card-raised);
+  color: var(--ink2);
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.wiki-tasks-expand svg { transform: rotate(90deg); }
+.wiki-tasks-expand[aria-expanded="true"] svg { transform: rotate(-90deg); }
+.wiki-tasks-expand:hover { color: var(--accent); }
+.wiki-tasks-empty, .wiki-missing-tasks { padding: 14px; border-top: 1px solid var(--line); font-size: 12px; }
+.wiki-tasks-empty { color: var(--ink2); text-align: center; }
+.wiki-task-picker { width: 100%; min-width: 0; flex-wrap: wrap; padding: 10px; background: var(--card-raised); border-radius: 9px; order: 3; }
+.wiki-task-picker select { max-width: 100%; font-size: 12px; }
+.wiki-task-picker-help { width: 100%; color: var(--ink2); font-size: 11.5px; }
+.wiki-task-insert.md-tool-btn { display: inline-flex; align-items: center; gap: 4px; width: auto; }
+.wiki-task-insert[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
+@container (max-width: 505px) {
+  .wiki-tasks-head { gap: 5px; padding: 8px; }
+  .wiki-tasks-head .btn { font-size: 11px; }
+  .wiki-task-rows .wiki-task-row { padding: 9px 10px; gap: 5px 7px; flex-wrap: wrap; }
+  .wiki-task-title { order: 1; flex: 1 0 100%; }
+  .wiki-task-number { margin-right: auto; }
+  .wiki-task-source { order: 2; }
+  .wiki-task-row time { order: 2; margin-left: auto; }
+}

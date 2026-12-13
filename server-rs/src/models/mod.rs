@@ -512,6 +512,7 @@ pub struct TaskCreate {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct TaskUpdate {
+    pub expected_updated_at: Option<DateTime<Utc>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub title: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]

@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { NavLink, Outlet, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { NavLink, Outlet, useMatch, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { projectsApi } from "../../api";
 import { OPEN_COMMAND_EVENT } from "../../components/Layout";
 import { BoardIcon, CalendarIcon, DocIcon, GraphIcon, SearchIcon, TrashIcon, UsersIcon } from "../../components/icons";
@@ -14,7 +14,10 @@ export function ProjectLayout() {
   const navigate = useNavigate();
   const project = projects.find((p) => p.id === projectId);
   const [params] = useSearchParams();
-  const [query, setQuery] = useState(params.get("q") ?? "");
+  const searching = useMatch("/projects/:projectId/search");
+  const searchQuery = searching ? params.get("q") ?? "" : "";
+  const [query, setQuery] = useState(searchQuery);
+  useEffect(() => setQuery(searchQuery), [projectId, searchQuery]);
 
   if (loading) return <p className="muted">불러오는 중…</p>;
   if (!project) return <div className="card empty">프로젝트를 찾을 수 없습니다.</div>;

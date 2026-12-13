@@ -10,7 +10,8 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Callable
+from datetime import datetime
+from typing import Callable, Sequence
 
 from app.db.base import Repository, T
 
@@ -274,29 +275,38 @@ class SqliteRepository(Repository[T]):
             raise
         return entity
 
-    def update(self, entity: T) -> T | None:
+    def update(self, entity: T, *, expected_updated_at: datetime | None = None) -> T | None:
+        return entity if self.update_many([(entity, expected_updated_at)]) else None
+
+    def update_many(self, changes: Sequence[tuple[T, datetime | None]]) -> bool:
         con = self._engine.conn()
-        project_id = getattr(entity, "project_id", None)
         con.execute("BEGIN IMMEDIATE")
         try:
-            cur = con.execute(
-                f'UPDATE "{self._table}" SET project_id = ?, data = ? WHERE id = ?',
-                (project_id, self._dump(entity), entity.id),
-            )
-            if cur.rowcount == 0:
-                con.execute("ROLLBACK")
-                return None
-            if self._table in _FTS_TABLES:
-                if (entry := _index_entry(self._table, entity)) is not None:
-                    self._engine.upsert_search(con, f"{self._table}:{entity.id}", entry)
-                else:
-                    self._engine.delete_search(con, f"{self._table}:{entity.id}")
+            for entity, expected_updated_at in changes:
+                project_id = getattr(entity, "project_id", None)
+                if expected_updated_at is not None:
+                    current = self.get(entity.id)
+                    if current is None or current.updated_at != expected_updated_at:
+                        con.execute("ROLLBACK")
+                        return False
+                cur = con.execute(
+                    f'UPDATE "{self._table}" SET project_id = ?, data = ? WHERE id = ?',
+                    (project_id, self._dump(entity), entity.id),
+                )
+                if cur.rowcount == 0:
+                    con.execute("ROLLBACK")
+                    return False
+                if self._table in _FTS_TABLES:
+                    if (entry := _index_entry(self._table, entity)) is not None:
+                        self._engine.upsert_search(con, f"{self._table}:{entity.id}", entry)
+                    else:
+                        self._engine.delete_search(con, f"{self._table}:{entity.id}")
             con.execute("COMMIT")
         except BaseException:
             if con.in_transaction:
                 con.execute("ROLLBACK")
             raise
-        return entity
+        return True
 
     def delete(self, entity_id: str) -> bool:
         con = self._engine.conn()

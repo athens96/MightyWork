@@ -155,3 +155,25 @@ def test_wiki_list_includes_backlink_and_broken_link_counts(auth_client, project
     assert (by_id[target["id"]]["backlink_count"], by_id[target["id"]]["broken_link_count"]) == (1, 0)
     assert (by_id[src["id"]]["backlink_count"], by_id[src["id"]]["broken_link_count"]) == (0, 1)
     assert (by_id[orphan["id"]]["backlink_count"], by_id[orphan["id"]]["broken_link_count"]) == (0, 0)
+
+
+def test_wiki_concurrent_change_after_validation(auth_client, project, monkeypatch):
+    """읽기와 저장 사이에 먼저 커밋된 변경은 원고와 이력 모두 보존한다."""
+    from app.api.routes import wiki
+    from app.models.common import utcnow
+
+    base = f"/api/projects/{project['id']}/wiki/pages"
+    page = auth_client.post(base, json={"title": "공유 문서", "content": "원본"}).json()
+    url = f"{base}/{page['id']}"
+
+    def competing_edit(db, project, page_id, parent_id):
+        current = db.wiki_pages.get(page_id)
+        db.wiki_pages.update(current.model_copy(update={"content": "먼저 저장", "updated_at": utcnow()}))
+
+    monkeypatch.setattr(wiki, "_validate_parent", competing_edit)
+    response = auth_client.patch(url, json={
+        "content": "늦게 저장", "parent_id": None, "expected_updated_at": page["updated_at"],
+    })
+    assert response.status_code == 409
+    assert auth_client.get(url).json()["content"] == "먼저 저장"
+    assert len(auth_client.get(url + "/revisions").json()) == 1

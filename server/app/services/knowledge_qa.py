@@ -29,7 +29,7 @@ _REL_KO = {
 }
 
 
-def _extract_keywords(question: str) -> list[str]:
+def extract_keywords(question: str) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for m in _TOKEN.finditer(question):
@@ -55,7 +55,7 @@ def _snippet_for(text: str, terms: list[str], width: int = 85) -> str:
 
 
 def answer_question(db: Database, project: Project, question: str) -> QAResponse:
-    keywords = _extract_keywords(question)
+    keywords = extract_keywords(question)
     if not keywords:
         return QAResponse(
             question=question,
@@ -70,7 +70,7 @@ def answer_question(db: Database, project: Project, question: str) -> QAResponse
     terms = db.glossary_terms.list(lambda g: g.project_id == project.id)
     terms_by_id = {g.id: g for g in terms}
     pages = project_pages(db, project)
-    tasks = db.tasks.list(lambda t: t.project_id == project.id)
+    tasks = db.tasks.list(lambda t: t.project_id == project.id and t.deleted_at is None)
     entities = db.knowledge_entities.list(lambda e: e.project_id == project.id and e.status == "approved")
     relations = db.knowledge_relations.list(lambda r: r.project_id == project.id and r.status == "approved")
 

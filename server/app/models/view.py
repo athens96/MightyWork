@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.models.common import Entity
 
-ViewLayout = Literal["board", "list", "timeline"]
+ViewLayout = Literal["board", "list", "timeline", "calendar"]
 
 
 class SavedView(Entity):

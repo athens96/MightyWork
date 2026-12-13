@@ -548,36 +548,50 @@ impl SqliteEngine {
     }
 
     pub fn raw_update(&self, table: &str, id: &str, project_id: Option<&str>, data: &str) -> rusqlite::Result<bool> {
-        let con = self.conn.lock().unwrap();
-        con.execute_batch("BEGIN IMMEDIATE")?;
-        let res = (|| -> rusqlite::Result<bool> {
-            let changed = con.execute(
-                &format!(r#"UPDATE "{table}" SET project_id = ?1, data = ?2 WHERE id = ?3"#),
-                params![project_id, data, id],
-            )?;
-            if changed == 0 {
+        let mut con = self.conn.lock().unwrap();
+        let tx = con.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let changed = Self::update_row(&tx, table, id, project_id, data, None)?;
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    fn update_row(
+        con: &Connection,
+        table: &str,
+        id: &str,
+        project_id: Option<&str>,
+        data: &str,
+        expected: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> rusqlite::Result<bool> {
+        // BEGIN IMMEDIATE 이후 검사해야 읽기와 쓰기 사이에 다른 연결의 저장이 끼어들지 않는다.
+        if let Some(expected) = expected {
+            let version: Option<String> = con
+                .query_row(
+                    &format!(r#"SELECT json_extract(data, '$.updated_at') FROM "{table}" WHERE id = ?1"#),
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if version.as_deref().and_then(|v| v.parse().ok()) != Some(expected) {
                 return Ok(false);
             }
-            if is_fts_table(table) {
-                let key = format!("{table}:{id}");
-                if let Some(entry) = index_entry_from_json(table, data) {
-                    Self::upsert_search(&con, &key, &entry)?;
-                } else {
-                    Self::delete_search(&con, &key)?;
-                }
-            }
-            Ok(true)
-        })();
-        match res {
-            Ok(v) => {
-                con.execute_batch("COMMIT")?;
-                Ok(v)
-            }
-            Err(e) => {
-                let _ = con.execute_batch("ROLLBACK");
-                Err(e)
+        }
+        let changed = con.execute(
+            &format!(r#"UPDATE "{table}" SET project_id = ?1, data = ?2 WHERE id = ?3"#),
+            params![project_id, data, id],
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        if is_fts_table(table) {
+            let key = format!("{table}:{id}");
+            if let Some(entry) = index_entry_from_json(table, data) {
+                Self::upsert_search(con, &key, &entry)?;
+            } else {
+                Self::delete_search(con, &key)?;
             }
         }
+        Ok(true)
     }
 
     pub fn raw_delete(&self, table: &str, id: &str) -> rusqlite::Result<bool> {
@@ -682,6 +696,34 @@ where
         let raw = serde_json::to_string(entity).expect("serialize entity");
         self.engine
             .raw_update(self.table, entity.id(), entity.project_id(), &raw)
+    }
+
+    pub fn update_if_version(
+        &self,
+        entity: &T,
+        expected: chrono::DateTime<chrono::Utc>,
+    ) -> rusqlite::Result<bool> {
+        self.update_many_if_version([(entity, expected)])
+    }
+
+    /// 모든 행과 검색 색인을 하나의 트랜잭션에 쓴다. 버전이 다르면 전체를 롤백한다.
+    pub fn update_many_if_version<'a>(
+        &self,
+        changes: impl IntoIterator<Item = (&'a T, chrono::DateTime<chrono::Utc>)>,
+    ) -> rusqlite::Result<bool>
+    where
+        T: 'a,
+    {
+        let mut con = self.engine.conn.lock().unwrap();
+        let tx = con.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for (entity, expected) in changes {
+            let raw = serde_json::to_string(entity).expect("serialize entity");
+            if !SqliteEngine::update_row(&tx, self.table, entity.id(), entity.project_id(), &raw, Some(expected))? {
+                return Ok(false);
+            }
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn delete(&self, id: &str) -> rusqlite::Result<bool> {

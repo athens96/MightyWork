@@ -28,6 +28,14 @@ def test_mw1_saved_views_crud_and_permissions(app, auth_client, project):
     assert auth_client.get(url).json() == []
 
 
+def test_calendar_saved_view_preserves_date_and_filters(auth_client, project):
+    url = f"/api/projects/{project['id']}/views"
+    filters = {"day": "2028-02-29", "cf_area": "앱", "done": "hide"}
+    created = auth_client.post(url, json={"name": "달력", "layout": "calendar", "filters": filters})
+    assert created.status_code == 201, created.text
+    assert auth_client.get(url).json()[0]["filters"] == filters
+
+
 def test_mw2_my_tasks_cross_project_and_isolation(app, auth_client, project):
     from datetime import date, timedelta
 

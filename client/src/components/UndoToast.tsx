@@ -15,6 +15,7 @@ export function UndoToast({
   onDismiss: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
@@ -24,20 +25,22 @@ export function UndoToast({
   }, [entry, paused, busy, onDismiss]);
 
   const runUndo = async () => {
-    if (!entry || busy) return;
+    if (!entry || busy || failed) return;
     setBusy(true);
     try {
       await entry.undo();
       onDismiss();
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
   };
 
   useEffect(() => {
-    if (!entry) return;
+    if (!entry || failed) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || document.querySelector("dialog[open]")) return;
       if (e.key.toLowerCase() !== "z") return;
       if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable='true']")) return;
       e.preventDefault();
@@ -45,7 +48,7 @@ export function UndoToast({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [entry, busy]);
+  }, [entry, busy, failed]);
 
   if (!entry) return null;
 
@@ -57,10 +60,12 @@ export function UndoToast({
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
-      <span className="undo-toast-msg">{entry.message}</span>
-      <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={runUndo}>
-        {busy ? "되돌리는 중…" : "실행 취소 ⌘Z"}
-      </button>
+      <span className="undo-toast-msg">{failed ? "실행 취소를 완료하지 못했습니다. 최신 상태를 확인하세요." : entry.message}</span>
+      {!failed && (
+        <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={runUndo}>
+          {busy ? "되돌리는 중…" : "실행 취소 ⌘Z"}
+        </button>
+      )}
       <button type="button" className="icon-btn undo-toast-close" aria-label="알림 닫기" onClick={onDismiss}>
         ×
       </button>

@@ -1,3 +1,4 @@
+import { useTaskPath } from "./useTaskPath";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { tasksApi } from "../../api";
@@ -51,6 +52,7 @@ export function TaskTimelineView({
   canEdit,
   onPatchTask,
 }: Props) {
+  const taskPath = useTaskPath(projectId);
   const navigate = useNavigate();
   const today = todayYmd();
   const todayMs = parseYmd(today);
@@ -187,7 +189,7 @@ export function TaskTimelineView({
         const next = applyBarDrag(cur.origStart, cur.origDue, cur.mode, cur.deltaDays);
         void onPatchTask(cur.taskId, next);
       } else if (cur.movedPx < 4 && cur.mode === "move") {
-        navigate(`/projects/${projectId}/tasks/${cur.taskId}`);
+        navigate(taskPath(cur.taskId));
       }
     };
     window.addEventListener("pointermove", onMove);
@@ -196,11 +198,11 @@ export function TaskTimelineView({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [Boolean(drag), pxPerDay, onPatchTask, navigate, projectId]);
+  }, [Boolean(drag), pxPerDay, onPatchTask, navigate, taskPath]);
 
   const startBarDrag = (e: React.PointerEvent, t: Task, mode: BarDragMode) => {
     if (!canEdit) {
-      if (mode === "move") navigate(`/projects/${projectId}/tasks/${t.id}`);
+      if (mode === "move") navigate(taskPath(t.id));
       return;
     }
     e.preventDefault();
@@ -348,7 +350,7 @@ export function TaskTimelineView({
                 return (
                   <div key={t.id} className="gantt-row" style={{ height: ROW_H }}>
                     <div className="gantt-label-col gantt-sticky-col">
-                      <Link to={`/projects/${projectId}/tasks/${t.id}`} className="gantt-title">
+                      <Link to={taskPath(t.id)} className="gantt-title">
                         <span className="mono muted">{projectKey}-{t.number}</span> {t.title}
                       </Link>
                       {canEdit && (
@@ -374,7 +376,7 @@ export function TaskTimelineView({
                         style={{ left: coord.leftX, width: widthPx }}
                         title={`${projectKey}-${t.number} ${t.title} (${coord.startYmd} ~ ${coord.dueYmd})`}
                         onPointerDown={(e) => startBarDrag(e, t, "move")}
-                        onKeyDown={(e) => e.key === "Enter" && navigate(`/projects/${projectId}/tasks/${t.id}`)}
+                        onKeyDown={(e) => e.key === "Enter" && navigate(taskPath(t.id))}
                       >
                         {canEdit && (
                           <span
@@ -409,7 +411,7 @@ export function TaskTimelineView({
           <div className="conn-group">
             {unscheduled.map((t) => (
               <span key={t.id} className={`conn-chip task ${STAGE_TONE[t.stage]}`}>
-                <Link to={`/projects/${projectId}/tasks/${t.id}`}>
+                <Link to={taskPath(t.id)}>
                   {projectKey}-{t.number} {t.title}
                 </Link>
                 {canEdit && (

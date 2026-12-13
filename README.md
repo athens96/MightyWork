@@ -1,11 +1,33 @@
 # MightyWork `v0.6.0`
 
-개발 파이프라인 기반 **일감 관리** + 노션/컨플루언스 스타일 **위키** 도구.
+프로젝트의 **일감**과 **위키**를 연결해 결정 근거를 찾고, 검토한 내용을 문서와 후속 작업으로 남기는 협업 도구입니다.
 
 > 현재 버전: `0.6.0` ([VERSION](VERSION) · [CHANGELOG.md](CHANGELOG.md)) — 버전 갱신은 `./scripts/bump-version.sh <patch|minor|major|X.Y.Z>` 사용.
 
 **프로젝트** 단위로 운영한다. 프로젝트마다 고유 키(예: `MW`)가 있고, 일감과 위키는 각 프로젝트에 속한다.
 일감 번호는 프로젝트별로 `MW-1, MW-2 …` 순서로 발급되며 삭제돼도 재사용하지 않는다.
+
+### 지식 브리핑
+
+**프로젝트 → 지식 → 지식 브리핑**에서 `MW-12` 같은 일감 키, `[[위키 제목]]` 또는 질문을 입력합니다. **정리할 자료**에는 위키 연결이 없는 완료 일감과 검토할 문서가 모입니다. 일감 상세, 위키, 통합 검색 결과에서도 브리핑을 열 수 있습니다.
+
+각 문장의 `S1`, `S2`를 눌러 출처를 확인하세요. 근거를 선택해 **AI용 복사**로 가져가거나, **위키 초안**과 **후속 일감**을 편집한 뒤 저장할 수 있습니다. 모델 설정은 선택 사항입니다. [사용 예시와 AI 연결 방법](docs/knowledge-brief.md)
+
+### 일감에서 회의록까지
+
+- **일감 → 리스트**에서 단계, 오늘 마감, 마감 지남, 차단 여부, 작업자와 선택형 필드를 조합합니다. **+ 뷰 저장**으로 화면과 조건을 함께 저장합니다. 예를 들어 `?view=list&group=hierarchy&sg=open`은 미완료 일감과 상위 경로를 보여 줍니다.
+- **공유 · 내보내기**에서 보기 링크, CSV 파일 또는 Markdown 표를 만들 수 있습니다. 저장된 뷰와 같은 조건일 때는 **위키 목록 코드 복사**도 표시됩니다. 보기 링크를 열려면 프로젝트 열람 권한이 필요합니다.
+- **그룹 → 상하위 구조**에서 하위 일감을 추가하거나 상위 일감을 변경합니다. 완료 수치는 필터와 관계없이 전체 자손을 기준으로 합니다. 경로만 표시하는 상위 행과 접힌 하위 행은 전체 선택에서 제외합니다.
+- **달력**에서 날짜를 선택한 뒤 일감을 만들면 그날이 마감일입니다. 날짜 간 이동은 방향키, 월 이동은 Page Up·Page Down을 사용합니다. 마감일은 드래그나 날짜 선택으로 바꿉니다. 보드와 리스트에서는 여러 건을 선택하고 **마감일**을 눌러 한 번에 지정하거나 해제합니다.
+- **위키 → 편집 → 일감 목록**에서 빠른 필터나 저장된 뷰를 삽입합니다. 원문에서는 아래 예시처럼 작성합니다. **일감에서 보기**를 누르면 동일한 조건의 화면을 엽니다.
+
+```mw-tasks
+{"preset":"today","limit":5}
+```
+
+`preset`은 `open`, `mine`, `today`, `next7`, `overdue`, `blocked`, `review`, `watching` 중 하나입니다. 저장된 뷰는 `preset` 대신 `view`에 현재 프로젝트의 뷰 ID를 지정합니다. `limit`은 처음 표시할 행 수로 1~30이며 기본값은 5입니다. 내 일감과 구독 여부는 읽는 사람 기준입니다. Rust 공개 공유 응답은 이 블록을 안내문으로 대체합니다. 직접 적은 번호나 제목은 문서 내용에 남습니다.
+
+문서 하단의 **연결된 일감**은 본문이 언급한 일감과 설명에서 문서를 참조한 일감을 합쳐 완료율을 표시합니다. 제목 옆 연결 아이콘으로 해당 문단의 주소를 복사할 수 있습니다. 동시 편집 때는 **변경 내용 비교 → 초안에 적용 → 저장** 순으로 두 원고를 합칩니다. 겹치는 부분은 각 구간과 속성별로 선택합니다.
 
 ### 멤버와 권한
 - 프로젝트를 만든 사람이 **소유자**이며 항상 관리자다. 프로젝트 삭제·소유권 이전은 소유자만 가능.
@@ -45,7 +67,7 @@
 
 ### MCP 서버 (AI 앱 연결)
 - 주소: `<PUBLIC_URL>/mcp` (Streamable HTTP, **MCP 2026-07-28** — `server/discover`·무상태, 이전 버전 클라이언트도 SDK 가 처리)
-- 도구: `list_projects` · `search` · `list_tasks` · `get_task` · `create_task`(하위 일감 `parent` 지원) · `update_task` · `link_tasks` · `add_comment` · `list_wiki_pages` · `get_wiki_page` · `create_wiki_page` · `update_wiki_page` · `list_glossary` · `ask_knowledge_graph`
+- 도구: `list_projects` · `search` · `list_tasks` · `get_task` · `create_task`(하위 일감 `parent` 지원) · `update_task` · `link_tasks` · `add_comment` · `list_wiki_pages` · `get_wiki_page` · `create_wiki_page` · `update_wiki_page` · `list_glossary` · `ask_knowledge_graph` · `list_knowledge_gaps` · `get_knowledge_brief`
 - 권한: 토큰 scope(`mightywork:read` / `mightywork:write`) **와** 사용자의 실제 프로젝트 권한(보기·생성·편집)을 함께 확인
 - 인증: **OAuth 2.1** — 이 서버가 인가 서버를 겸함, 로그인은 기존 구글 로그인 + 동의 화면
   - Protected Resource Metadata(RFC 9728), 401 `WWW-Authenticate: resource_metadata`
@@ -64,7 +86,8 @@ claude mcp add --transport http mightywork http://localhost:8000/mcp   # 브라�
 | 구성 | 기술 |
 | --- | --- |
 | client | React 19 + TypeScript + Vite 8, React Router 7, `@react-oauth/google`, Vitest |
-| server | Python 3.12 + FastAPI, Pydantic v2, PyJWT, google-auth, MCP Python SDK |
+| server-rs | 배포 워크플로에서 사용하는 Rust API 서버 · axum + rusqlite |
+| server | Docker Compose의 Python 3.12 + FastAPI, Pydantic v2, PyJWT, google-auth, MCP Python SDK |
 | 인증 | Google 계정 로그인 → 자체 JWT + `HttpOnly` 리프레시 쿠키 자동 갱신 |
 | DB | SQLite(WAL + FTS5 trigram 기본, 기존 JSON 자동 이전) / 파일 JSON 선택 가능 — `Repository` 인터페이스 뒤에 숨겨져 교체 용이 |
 | 배포 | `Dockerfile` (server/client), `docker-compose.yml`, GitHub Actions CI |
@@ -72,6 +95,11 @@ claude mcp add --transport http mightywork http://localhost:8000/mcp   # 브라�
 ## 디렉터리 구조
 
 ```
+server-rs/
+  src/routes/            # Rust API 라우트와 MCP
+  src/services/          # 일감과 문서의 연결, 검색, 지식 처리
+  src/db/                # SQLite 저장소와 검색 색인
+  tests/                 # API 통합 테스트
 server/
   app/
     main.py              # create_app(): CORS, 라우터 등록
@@ -122,12 +150,17 @@ client/
 | GET/POST | `/projects/{pid}/members` | 멤버 목록(소유자 포함) / 이메일로 추가(관리자) |
 | PATCH/DELETE | `/projects/{pid}/members/{mid}` | 권한 변경 / 제거 (관리자, 소유자는 변경 불가) |
 | GET/POST | `/projects/{pid}/tasks` | 일감 목록(`?stage=&assignee_id=`) / 등록 |
-| GET/PATCH/DELETE | `/projects/{pid}/tasks/{id}` | 조회 / 수정(보낸 필드만) / 삭제(덧글·이력 포함) |
+| GET/PATCH/DELETE | `/projects/{pid}/tasks/{id}` | 조회 / 부분 수정 / 휴지통 이동 |
+| POST | `/projects/{pid}/tasks/bulk` | `task_ids` 1~200건. `due_date`는 날짜로 지정하고 `null`로 해제. `expected_versions`로 일감 ID별 버전 확인 |
+| GET/POST | `/projects/{pid}/views` | 프로젝트 보기 목록 / 저장. 레이아웃은 `board`, `list`, `timeline`, `calendar` |
 | GET/POST | `/projects/{pid}/tasks/{id}/comments` | 덧글 목록 / 작성 |
 | PATCH/DELETE | `/projects/{pid}/tasks/{id}/comments/{cid}` | 덧글 수정 / 삭제 (작성자만, 아니면 403) |
 | GET | `/projects/{pid}/tasks/{id}/activity` | 변경 이력(생성, 상태·작업자·날짜 등) |
 | GET | `/projects/{pid}/tasks/{id}/wiki-refs` | 이 일감 키를 언급한 위키 |
-| GET | `/projects/{pid}/wiki/pages/{id}/links` | 링크한 문서 · 백링크 · 언급한 일감 |
+| GET | `/projects/{pid}/knowledge/inbox` | 미연결 완료 일감, 검토할 위키, 최근 자료의 제목과 사유 |
+| POST | `/projects/{pid}/knowledge/brief` | 질문이나 기준 자료로 출처·발췌문·관계 조회 |
+| POST | `/projects/{pid}/knowledge/brief/summarize` | 선택한 출처의 변경 여부 확인 후 모델 요약·인용 검사 |
+| GET | `/projects/{pid}/wiki/pages/{id}/links` | 링크한 문서 · 백링크 · 언급한 일감(`tasks`) · 문서를 참조한 일감(`incoming_tasks`) |
 | GET | `/projects/{pid}/wiki/pages/{id}/unlinked-mentions` | 링크 안 된 언급 목록 |
 | POST | `/projects/{pid}/wiki/pages/{id}/unlinked-mentions/link` | 선택한 문서의 언급을 `[[링크]]` 로 변환 (편집) |
 | GET | `/projects/{pid}/wiki/pages/{id}/graph?depth=1\|2` | 로컬 그래프 (노드·간선) |
@@ -145,6 +178,8 @@ OAuth·MCP 엔드포인트 (루트): `POST /mcp` · `GET /.well-known/oauth-prot
 
 파이프라인 단계: `backlog → todo → in_progress → review → qa → done` (`server/app/models/task.py` 에서 변경)
 
+일감과 위키의 PATCH 요청에서 `expected_updated_at`에 조회 응답의 `updated_at` 값을 그대로 보내면 다른 편집이 먼저 저장된 경우 409를 반환합니다. 여러 일감의 일반 수정은 버전과 날짜를 검사한 뒤 검색 색인과 함께 저장합니다. 일괄 삭제는 기존 휴지통 처리 경로를 사용합니다.
+
 ## 시작하기
 
 ### 1. Google OAuth 클라이언트 ID 발급
@@ -152,6 +187,17 @@ Google Cloud Console → API 및 서비스 → 사용자 인증 정보 → **OAu
 - 승인된 JavaScript 원본: `http://localhost:5174`
 
 ### 2. 서버
+
+배포에 사용하는 Rust 서버는 `server-rs`에서 `GOOGLE_CLIENT_ID`와 `JWT_SECRET`을 환경변수로 설정하고 실행합니다. 아래의 두 서버가 기본으로 쓰는 포트는 8000입니다. 한 번에 하나만 실행하세요.
+
+```bash
+cd server-rs
+cargo test --locked
+cargo run --locked
+```
+
+Python 서버를 실행할 때는 다음 명령을 사용합니다.
+
 ```bash
 cd server
 cp .env.example .env        # GOOGLE_CLIENT_ID, JWT_SECRET 설정

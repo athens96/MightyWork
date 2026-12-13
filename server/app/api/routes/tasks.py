@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response, status
@@ -52,6 +52,8 @@ class MyTaskRead(TaskRead):
 
 
 class TaskBulkRequest(BaseModel):
+    due_date: date | None = None
+    expected_versions: dict[str, datetime] = Field(default_factory=dict)
     task_ids: list[str] = Field(min_length=1, max_length=200)
     stage: PipelineStage | None = None
     priority: Priority | None = None
@@ -251,9 +253,11 @@ def _validate_milestone(db: Database, project: Project, milestone_id: str | None
 def _validate_parent(db: Database, project: Project, task_id: str | None, parent_id: str | None) -> None:
     """상위 일감이 같은 프로젝트에 존재하는지, 순환이 생기지 않는지 확인."""
     current = parent_id
+    seen: set[str] = set()
     while current is not None:
-        if current == task_id:
+        if current == task_id or current in seen:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Task cannot be nested under itself")
+        seen.add(current)
         parent = db.tasks.get(current)
         if parent is None or parent.project_id != project.id or parent.deleted_at is not None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Parent task not found")
@@ -395,7 +399,7 @@ def bulk_update_tasks(
     user: CurrentUser,
     db: DbDep,
 ) -> TaskBulkResult:
-    """여러 일감의 단계·우선순위·작업자·사이클·레이블을 일괄 수정하거나 일괄 삭제한다."""
+    """여러 일감의 단계·우선순위·작업자·마감일·사이클·레이블을 일괄 수정하거나 일괄 삭제한다."""
     need = Permission.DELETE if body.delete else Permission.EDIT
     if not access.can(need):
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"Missing permission: {need.value}")
@@ -408,6 +412,7 @@ def bulk_update_tasks(
 
     seen: set[str] = set()
     updated_reads: list[TaskRead] = []
+    changes: list[tuple[Task, Task]] = []
     affected = 0
 
     for tid in body.task_ids:
@@ -424,7 +429,13 @@ def bulk_update_tasks(
             affected += 1
             continue
 
+        if tid in body.expected_versions and body.expected_versions[tid] != task.updated_at:
+            raise HTTPException(status.HTTP_409_CONFLICT, "선택한 일감이 변경되었습니다. 최신 내용을 확인해 주세요.")
         patch_data: dict[str, object] = {}
+        if "due_date" in body.model_fields_set and body.due_date != task.due_date:
+            if body.due_date and task.start_date and body.due_date < task.start_date:
+                raise HTTPException(422, "마감일이 시작일보다 빠릅니다.")
+            patch_data["due_date"] = body.due_date
         if body.stage is not None:
             patch_data["stage"] = body.stage
         if body.priority is not None:
@@ -453,7 +464,11 @@ def bulk_update_tasks(
             continue
         patch_data["updated_at"] = utcnow()
         updated = task.model_copy(update=patch_data)
-        db.tasks.update(updated)
+        changes.append((task, updated))
+
+    if changes and not db.tasks.update_many([(new, old.updated_at) for old, new in changes]):
+        raise HTTPException(status.HTTP_409_CONFLICT, "일감이 변경되어 일괄 편집을 취소했습니다.")
+    for task, updated in changes:
         record_changes(db, task, updated, user.id)
         publish_event(db, project.id, "task.updated", {"task_id": updated.id, "stage": updated.stage.value})
         updated_reads.append(_read(db, updated))
@@ -487,8 +502,11 @@ def update_task(project: ProjectDep, task: TaskDep, body: TaskUpdate, user: Curr
         _validate_cycle(db, project, body.cycle_id)
     if "milestone_id" in body.model_fields_set:
         _validate_milestone(db, project, body.milestone_id)
+    if body.expected_updated_at is not None and body.expected_updated_at != task.updated_at:
+        raise HTTPException(status.HTTP_409_CONFLICT, "이 일감은 이미 변경되었습니다. 최신 내용을 확인해 주세요.")
     updated = apply_patch(task, body)
-    db.tasks.update(updated)
+    if db.tasks.update(updated, expected_updated_at=task.updated_at) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "저장 중 일감이 변경되었습니다. 다시 확인해 주세요.")
     record_changes(db, task, updated, user.id)
     link = f"/projects/{project.id}/tasks/{updated.id}"
     key = f"{project.key}-{updated.number}"

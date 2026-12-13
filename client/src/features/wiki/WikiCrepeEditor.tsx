@@ -60,7 +60,7 @@ interface InlinePopupState {
 }
 
 export interface WikiCrepeEditorHandle {
-  insertMarkdown: (md: string, inline?: boolean) => void;
+  insertMarkdown: (md: string, inline?: boolean) => boolean;
   getMarkdown: () => string | null;
 }
 
@@ -126,18 +126,18 @@ const WikiCrepeEditor = forwardRef<WikiCrepeEditorHandle, Props>(function WikiCr
     () => ({
       insertMarkdown: (md: string, inline = false) => {
         const crepe = crepeRef.current;
-        if (!crepe || !readyRef.current) return;
+        if (!crepe || !readyRef.current) return false;
         try {
-          crepe.editor.action((ctx) => {
+          return crepe.editor.action((ctx) => {
             const view = ctx.get(editorViewCtx);
             if (inline) {
               insert(md, true)(ctx);
               view.focus();
-              return;
+              return true;
             }
             const parser = ctx.get(parserCtx);
             const parsedDoc = parser(md);
-            if (!parsedDoc) return;
+            if (!parsedDoc) return false;
             const { state } = view;
             const { $from } = state.selection;
             const isEmptyTopParagraph =
@@ -151,9 +151,10 @@ const WikiCrepeEditor = forwardRef<WikiCrepeEditorHandle, Props>(function WikiCr
             }
             view.dispatch(tr.scrollIntoView());
             view.focus();
+            return true;
           });
         } catch {
-          // 에디터가 아직 준비 중이거나 파괴된 경우 무시
+          return false;
         }
       },
       getMarkdown: () => {

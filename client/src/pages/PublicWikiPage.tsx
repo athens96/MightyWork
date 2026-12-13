@@ -90,7 +90,7 @@ export function PublicWikiPage() {
         </header>
         <Suspense fallback={<p className="muted">본문 렌더링 중…</p>}>
           <TableOfContents headings={extractHeadings(page.content)} />
-          <Markdown>{page.content}</Markdown>
+          <Markdown sectionLinks>{page.content}</Markdown>
         </Suspense>
       </article>
     </main>

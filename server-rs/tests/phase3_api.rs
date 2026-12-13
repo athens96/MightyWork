@@ -382,7 +382,7 @@ async fn github_integration_and_project_webhooks() {
 }
 
 #[tokio::test]
-async fn oauth21_dcr_pkce_refresh_rotation_and_mcp_19_tools_e2e() {
+async fn oauth21_dcr_pkce_refresh_rotation_and_mcp_tools_e2e() {
     let app = TestApp::new();
     let (web_tok, _pid) = app.setup().await;
 
@@ -542,7 +542,7 @@ async fn oauth21_dcr_pkce_refresh_rotation_and_mcp_19_tools_e2e() {
         .unwrap()
         .contains("oauth-protected-resource/mcp"));
 
-    // 8) Authenticated MCP initialize + tools/list (all 19 tools!) + tools/call E2E
+    // 8) Authenticated MCP initialize + tools/list + tools/call E2E
     let (st, init) = app
         .json_req(
             Method::POST,
@@ -568,7 +568,10 @@ async fn oauth21_dcr_pkce_refresh_rotation_and_mcp_19_tools_e2e() {
         )
         .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 19);
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 21);
+    assert!(tools.iter().any(|t| t["name"] == "list_knowledge_gaps" && t["annotations"]["readOnlyHint"] == true));
+    assert!(tools.iter().any(|t| t["name"] == "get_knowledge_brief" && t["annotations"]["readOnlyHint"] == true));
 
     let call_tool = |name: &'static str, args: Value| {
         let app_ref = &app;
@@ -672,6 +675,11 @@ async fn oauth21_dcr_pkce_refresh_rotation_and_mcp_19_tools_e2e() {
 
     let qa = call_tool("ask_knowledge_graph", json!({ "project": "MW", "question": "Rust Guide 설명해줘" })).await;
     assert!(qa["answer"].as_str().unwrap().contains("Rust Guide"));
+    let brief = call_tool("get_knowledge_brief", json!({ "project": "MW", "question": "MW-1" })).await;
+    assert_eq!(brief["sources"][0]["key"], "MW-1");
+    assert!(brief["sources"].as_array().unwrap().iter().any(|s| s["title"] == "Rust Guide"));
+    let gaps = call_tool("list_knowledge_gaps", json!({ "project": "MW" })).await;
+    assert!(gaps["review"].is_array() && gaps.get("recent_tasks").is_none());
 
     // 9) Revoke grant -> immediate 401 on /mcp!
     let (_, grants) = app.json_req(Method::GET, "/api/oauth/grants", Some(&web_tok), None).await;

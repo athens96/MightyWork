@@ -1,8 +1,9 @@
+import { useTaskPath } from "./useTaskPath";
 import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Avatar } from "../../components/Avatar";
 import { ChevronIcon } from "../../components/icons";
-import { groupTasks, partitionDoneByMonth, type DoneDisplayMode, type GroupBy, type MonthBucket } from "../../lib/taskGrouping";
+import { groupTasks, partitionDoneByMonth, type DoneDisplayMode, type GroupBy } from "../../lib/taskGrouping";
 import { dueState, formatDate } from "../../lib/time";
 import type { Cycle, Milestone, PipelineStage, PipelineStageInfo, Task, User } from "../../types";
 import { PRIORITY_LABEL, PRIORITY_META, STAGE_TONE } from "./tones";
@@ -49,6 +50,7 @@ export function TaskListView({
   onMoveStage,
   onHoverTask,
 }: Props) {
+  const taskPath = useTaskPath(projectId);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [expandedBuckets, setExpandedBuckets] = useState<Set<string>>(() => new Set());
 
@@ -71,28 +73,13 @@ export function TaskListView({
   };
 
   // 완료 표시 모드 적용: 이전 달 완료 일감은 접이식 월별 묶음으로 분리
-  const { activeOrVisible, doneBuckets, hiddenDoneCount } = useMemo(() => {
-    const doneTasks = tasks.filter((t) => t.stage === "done");
-    const part = partitionDoneByMonth(doneTasks, doneMode);
-    if (doneMode === "hide") {
-      return {
-        activeOrVisible: tasks.filter((t) => t.stage !== "done"),
-        doneBuckets: [] as MonthBucket[],
-        hiddenDoneCount: part.hiddenCount,
-      };
-    }
-    if (doneMode === "all" || part.buckets.length === 0) {
-      return {
-        activeOrVisible: tasks,
-        doneBuckets: [] as MonthBucket[],
-        hiddenDoneCount: 0,
-      };
-    }
+  const { activeOrVisible, doneBuckets } = useMemo(() => {
+    if (doneMode === "all" || doneMode === "hide") return { activeOrVisible: tasks, doneBuckets: [] };
+    const part = partitionDoneByMonth(tasks.filter((t) => t.stage === "done"), doneMode);
     const bucketTaskIds = new Set(part.buckets.flatMap((b) => b.tasks.map((t) => t.id)));
     return {
       activeOrVisible: tasks.filter((t) => !bucketTaskIds.has(t.id)),
       doneBuckets: part.buckets,
-      hiddenDoneCount: 0,
     };
   }, [tasks, doneMode]);
 
@@ -116,22 +103,19 @@ export function TaskListView({
     return <div className="card empty">조건에 맞는 일감이 없습니다.</div>;
   }
 
-  if (activeOrVisible.length === 0 && doneBuckets.length === 0 && hiddenDoneCount > 0) {
-    return <div className="card empty">진행 중인 일감이 없습니다. (완료된 일감 {hiddenDoneCount}건 숨김 중)</div>;
-  }
-
   const selectable = !!(canEdit && selectedIds && onToggleSelect && onToggleAll);
   const colSpan = selectable ? 9 : 8;
-  const visibleRowIds = useMemo(() => {
-    const ids = activeOrVisible.map((t) => t.id);
-    const prefix = groupBy === "none" ? "flat" : groupBy === "stage" ? "stage-done" : "tail";
+  const visibleRowIds = groupBy === "none"
+    ? activeOrVisible.map((t) => t.id)
+    : groups.flatMap((g) => collapsedGroups.has(g.key) ? [] : g.tasks.map((t) => t.id));
+  const prefix = groupBy === "none" ? "flat" : groupBy === "stage" ? "stage-done" : "tail";
+  if (groupBy !== "stage" || !collapsedGroups.has("done")) {
     for (const b of doneBuckets) {
       if (expandedBuckets.has(`${prefix}:${b.key}`)) {
-        for (const t of b.tasks) ids.push(t.id);
+        for (const t of b.tasks) visibleRowIds.push(t.id);
       }
     }
-    return ids;
-  }, [activeOrVisible, doneBuckets, expandedBuckets, groupBy]);
+  }
   const allChecked = selectable && visibleRowIds.length > 0 && visibleRowIds.every((id) => selectedIds.has(id));
 
   const renderTaskRow = (t: Task) => {
@@ -149,7 +133,7 @@ export function TaskListView({
         onMouseLeave={onHoverTask ? () => onHoverTask(null) : undefined}
       >
         {selectable && (
-          <td className="nowrap">
+          <td className="nowrap task-row-check">
             <input
               type="checkbox"
               checked={isChecked}
@@ -159,14 +143,17 @@ export function TaskListView({
           </td>
         )}
         <td className="nowrap">
-          <Link to={`/projects/${projectId}/tasks/${t.id}`} className={`key-badge ${STAGE_TONE[t.stage]}`}>
+          <Link to={taskPath(t.id)} className={`key-badge ${STAGE_TONE[t.stage]}`}>
             {projectKey}-{t.number}
           </Link>
         </td>
-        <td>
-          <Link to={`/projects/${projectId}/tasks/${t.id}`} className="index-title">
+        <td className="task-row-title">
+          <Link to={taskPath(t.id)} className="index-title">
             {t.title}
           </Link>
+          {t.stage !== "done" && (t.blocked_by_count ?? 0) > 0 && (
+            <span className="badge tone-err" style={{ marginLeft: 6 }}>차단 {t.blocked_by_count}</span>
+          )}
           {t.subtask_count > 0 && (
             <span className="muted" style={{ marginLeft: 6, fontSize: 11 }}>
               ↳ {t.subtask_done}/{t.subtask_count}
@@ -182,10 +169,10 @@ export function TaskListView({
             </span>
           )}
         </td>
-        <td className="nowrap">
+        <td className="nowrap task-row-version">
           {t.version ? <span className="version-badge">{t.version}</span> : <span className="muted">—</span>}
         </td>
-        <td className="nowrap">
+        <td className="nowrap task-row-stage">
           {canEdit ? (
             <select
               className={`inline-stage-select ${STAGE_TONE[t.stage]}`}
@@ -217,14 +204,14 @@ export function TaskListView({
             <span className="muted">미지정</span>
           )}
         </td>
-        <td className="nowrap">
+        <td className="nowrap task-row-due">
           {t.due_date ? (
             <span className={`badge ${due ? DUE_TONE[due] : ""}`}>{formatDate(t.due_date)}</span>
           ) : (
             <span className="muted">—</span>
           )}
         </td>
-        <td className="nowrap muted">{t.estimate != null ? `${t.estimate}pt` : "—"}</td>
+        <td className="nowrap muted task-row-estimate">{t.estimate != null ? `${t.estimate}pt` : "—"}</td>
       </tr>
     );
   };
@@ -265,13 +252,15 @@ export function TaskListView({
         <thead>
           <tr>
             {selectable && (
-              <th style={{ width: 32 }}>
+              <th className="task-row-check" style={{ width: 32 }}>
                 <input
                   type="checkbox"
                   checked={allChecked}
+                  disabled={!visibleRowIds.length && !selectedIds.size}
                   onChange={(e) => onToggleAll(e.target.checked, visibleRowIds)}
                   aria-label="전체 선택"
                 />
+                <span className="task-select-caption">표시된 일감 전체 선택</span>
               </th>
             )}
             <th>키</th>

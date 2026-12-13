@@ -3,7 +3,7 @@ import { PRIORITY_LABEL, STAGE_TONE } from "../features/tasks/tones";
 
 export type DoneDisplayMode = "version" | "monthly" | "recent7" | "all" | "hide";
 export type GroupBy = "none" | "stage" | "priority" | "version" | "assignee" | "milestone" | "cycle";
-export type StageGroupKey = "" | "in_progress" | "review_qa" | "done" | "todo_backlog";
+export type StageGroupKey = "" | PipelineStage | "open" | "review_qa" | "todo_backlog";
 
 export interface DoneBucket {
   key: string; // "YYYY-MM" | "YYYY-MM:older" | "ver:<version>" | "ver:__none__"
@@ -53,11 +53,10 @@ export function formatMonthLabel(monthKey: string): string {
 /** KPI 상단 타일 클릭 시 단계 그룹 매칭 */
 export function matchesStageGroup(stage: PipelineStage, group: StageGroupKey): boolean {
   if (!group) return true;
-  if (group === "in_progress") return stage === "in_progress";
+  if (group === "open") return stage !== "done";
   if (group === "review_qa") return stage === "review" || stage === "qa";
-  if (group === "done") return stage === "done";
   if (group === "todo_backlog") return stage === "backlog" || stage === "todo";
-  return true;
+  return stage === group;
 }
 
 /** 보드·리스트 즉시 검색 (키·번호·제목·태그·에이전트 출처 다중 단어 AND 매칭) */
